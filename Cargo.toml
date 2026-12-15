@@ -29,10 +29,10 @@ webrtc = ["websocket", "webtransport", "dep:str0m"]
 
 [dependencies]
 # Describes, fills and builds the settings types and their builders; alpha, by revision, as the family pins it.
-coqui-builder = { git = "https://github.com/Boriken-Dev/coqui-builder", rev = "c1875f8276bd6366c38e9133fdb1181a0ffbaaad", features = ["derive"] }
+coqui-builder = { git = "https://github.com/Boriken-Dev/coqui-builder", rev = "fe34266ebf4d5d80ea083bfe28b7683304587fda", features = ["derive"] }
 # The channel, datagram and failure contracts every transport shares, and the length-prefix codec a WebTransport
 # stream is framed with. The family has no releases for now: its crates depend on each other by git revision.
-coqui-transport = { git = "https://github.com/Boriken-Dev/coqui-transport", rev = "996d917b6bed237fe0a54b6a05bdcdd1dd307a62", default-features = false }
+coqui-transport = { git = "https://github.com/Boriken-Dev/coqui-transport", rev = "3eb6ba03b4b9dbc1020d6847ab6452bc19d5019a", default-features = false }
 # Endpoints are validated URLs; validation backs a trust decision, so it is not hand-written.
 url = "2.5"
 
@@ -55,7 +55,7 @@ str0m = { version = "0.24", optional = true, default-features = false, features 
 # The test that signals a dialing thread.
 libc = "0.2"
 # Reads a settings type from the TOML and JSON the tests write: `Partial` deserializes with `serde`.
-coqui-builder = { git = "https://github.com/Boriken-Dev/coqui-builder", rev = "c1875f8276bd6366c38e9133fdb1181a0ffbaaad", features = ["derive", "serde"] }
+coqui-builder = { git = "https://github.com/Boriken-Dev/coqui-builder", rev = "fe34266ebf4d5d80ea083bfe28b7683304587fda", features = ["derive", "serde"] }
 toml = "=1.1.8"
 serde_json = "1"
 proptest = { version = "1", default-features = false, features = ["std"] }
