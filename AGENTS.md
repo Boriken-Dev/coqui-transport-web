@@ -174,7 +174,7 @@ Explicit endpoints for one expected peer.
 pub struct EndpointsBuilder { /* private */ }
 ```
 
-Builds [`Endpoints`]; all validation happens in [`build`](Self::build). The defaults are strict; each of these three is the caller's to loosen:
+Builds [`Endpoints`]; all validation happens in [`build`](Self::build). The defaults are the ones listed here; each of these three is the caller's to change:
 
 ```rust
 pub fn EndpointsBuilder::allow_plain_websocket(self, allow: bool) -> Self   // ws:// on any host; default false
