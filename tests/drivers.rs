@@ -372,7 +372,15 @@ fn plain_websocket_from_a_dialer_is_refused_beyond_loopback() {
         Duration::from_millis(200),
     );
     assert!(refused.is_err());
-    // A listener answering on another address of this machine is still not loopback by name.
+}
+
+/// A listener answering on another address of this machine is still not loopback by name.
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "listens beyond loopback, which makes Windows' firewall ask the user"
+)]
+fn a_dialer_refuses_plain_websocket_to_this_machine_s_own_address() {
     let listener = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let local = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
@@ -400,6 +408,10 @@ fn beyond_loopback() -> Option<std::net::IpAddr> {
 }
 
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "listens beyond loopback, which makes Windows' firewall ask the user"
+)]
 fn a_plain_websocket_listener_beyond_loopback_is_a_choice_it_reports() {
     let anywhere: SocketAddr = "0.0.0.0:0".parse().unwrap();
     let listener = websocket::Listener::builder(anywhere, websocket::ServerTls::Plain)
@@ -441,6 +453,14 @@ fn a_dialer_opens_plain_websocket_beyond_loopback_only_when_told_to() {
             .unwrap()
             .plain_beyond_loopback()
     );
+}
+
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "listens beyond loopback, which makes Windows' firewall ask the user"
+)]
+fn a_dialer_told_to_opens_plain_websocket_beyond_loopback() {
     let Some(address) = beyond_loopback() else {
         eprintln!("no address beyond loopback with a route: the dial itself is not tried");
         return;
@@ -1462,7 +1482,7 @@ fn a_webtransport_handshake_can_be_abandoned_from_another_thread() {
         .build()
         .unwrap();
     let config = wtransport::ClientConfig::builder()
-        .with_bind_default()
+        .with_bind_address(loopback())
         .with_server_certificate_hashes([wtransport::tls::Sha256Digest::new(*pin(&id).as_bytes())])
         .build();
     let endpoint = {

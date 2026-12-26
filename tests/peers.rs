@@ -516,6 +516,10 @@ fn noting_tls(address: SocketAddr, server: &Identity) -> (webtransport::Listener
 }
 
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "listens beyond loopback, which makes Windows' firewall ask the user"
+)]
 fn a_wildcard_webtransport_listener_builds_tls_from_the_source_and_the_address_reached() {
     let server = Identity::new();
     let (listener, noted) = noting_tls("0.0.0.0:0".parse().unwrap(), &server);

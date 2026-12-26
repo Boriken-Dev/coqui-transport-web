@@ -100,12 +100,21 @@ fn a_dialer_takes_its_settings_whole_and_the_last_write_wins() {
 }
 
 #[test]
-fn a_plain_listener_beyond_loopback_is_a_refused_choice_and_then_a_listed_one() {
+fn a_plain_listener_beyond_loopback_is_refused_unless_chosen() {
     let wide = SocketAddr::from(([0, 0, 0, 0], 0));
     assert!(matches!(
         websocket::Listener::builder(wide, websocket::ServerTls::Plain).build(),
         Err(BuildError::Failed(Failure::Permission))
     ));
+}
+
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "listens beyond loopback, which makes Windows' firewall ask the user"
+)]
+fn a_plain_listener_beyond_loopback_lists_the_choice() {
+    let wide = SocketAddr::from(([0, 0, 0, 0], 0));
     let listener = websocket::Listener::builder(wide, websocket::ServerTls::Plain)
         .plain_beyond_loopback(true)
         .build()

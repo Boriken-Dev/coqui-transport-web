@@ -564,7 +564,7 @@ fn webtransport_on_a_port_hands_out_no_address_token() {
     });
     let tokens = Arc::new(Tokens::default());
     let mut config = wtransport::ClientConfig::builder()
-        .with_bind_default()
+        .with_bind_address(loopback())
         .with_server_certificate_hashes([wtransport::tls::Sha256Digest::new(*pin.as_bytes())])
         .build();
     config

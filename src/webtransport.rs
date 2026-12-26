@@ -8,7 +8,7 @@ use alloc::string::ToString;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::fmt;
-use core::net::SocketAddr;
+use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use core::time::Duration;
 use std::io;
@@ -753,9 +753,22 @@ impl Dialer {
         coqui_builder::non_defaults(&self.settings())
     }
 
-    /// A client endpoint, which sends a name's session to `address` when given one.
-    fn endpoint(&self, address: Option<SocketAddr>) -> Result<Endpoint<Client>, Failure> {
-        let builder = match self.local {
+    /// A client endpoint for a server at `to`, which sends a name's session to `address` when given one.
+    fn endpoint(
+        &self,
+        to: Option<IpAddr>,
+        address: Option<SocketAddr>,
+    ) -> Result<Endpoint<Client>, Failure> {
+        // A server on this machine is reached from loopback: a socket open to every interface makes a firewall ask
+        // about the program.
+        let local = self.local.or_else(|| {
+            let any = match to.filter(IpAddr::is_loopback)? {
+                IpAddr::V4(_) => IpAddr::V4(Ipv4Addr::LOCALHOST),
+                IpAddr::V6(_) => IpAddr::V6(Ipv6Addr::LOCALHOST),
+            };
+            Some(SocketAddr::new(any, 0))
+        });
+        let builder = match local {
             Some(local) => wtransport::ClientConfig::builder()
                 .with_bind_socket(std::net::UdpSocket::bind(local).map_err(|e| bind_failure(&e))?),
             None => wtransport::ClientConfig::builder().with_bind_default(),
@@ -900,16 +913,21 @@ impl crate::Dialer for Dialer {
                 return Err(Failure::Unsupported);
             }
         }
+        let literal = match endpoint.host() {
+            Some(url::Host::Ipv4(ip)) => Some(IpAddr::V4(ip)),
+            Some(url::Host::Ipv6(ip)) => Some(IpAddr::V6(ip)),
+            _ => None,
+        };
         let mut attempts = tokio::task::JoinSet::new();
         if addresses.is_empty() {
             attempts.spawn_on(
-                attempt(self.endpoint(None)?, url.clone(), Duration::ZERO),
+                attempt(self.endpoint(literal, None)?, url.clone(), Duration::ZERO),
                 self.runtime.handle(),
             );
         }
         let mut delay = Duration::ZERO;
         for address in addresses {
-            let client = self.endpoint(Some(address))?;
+            let client = self.endpoint(Some(address.ip()), Some(address))?;
             attempts.spawn_on(attempt(client, url.clone(), delay), self.runtime.handle());
             delay += ATTEMPT_DELAY;
         }
@@ -1234,7 +1252,7 @@ impl Listener {
         let mut tls = ServerConfig::clone(&tls);
         tls.alpn_protocols = alloc::vec![WEBTRANSPORT_ALPN.to_vec()];
         let mut config = wtransport::ServerConfig::builder()
-            .with_bind_address(SocketAddr::from((core::net::Ipv4Addr::LOCALHOST, 0)))
+            .with_bind_address(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
             .with_custom_tls(tls)
             .build();
         config.quic_endpoint_config_mut().grease_quic_bit(false);
@@ -1247,7 +1265,7 @@ impl Listener {
         config
             .quic_config_mut()
             .transport_config(Arc::new(mtu.transport()));
-        let (endpoint, quic) = std::net::UdpSocket::bind((core::net::Ipv4Addr::LOCALHOST, 0))
+        let (endpoint, quic) = std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
             .and_then(|socket| server_endpoint(&runtime, socket, &config))
             .map_err(|_| Failure::Unsupported)?;
         port.relay_to(endpoint.local_addr().map_err(|_| Failure::Unsupported)?);

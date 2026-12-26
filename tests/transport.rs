@@ -295,6 +295,14 @@ fn a_dialer_and_a_listener_report_each_setting_that_differs_from_the_default() {
         .build()
         .unwrap();
     assert_eq!(on_loopback.non_defaults(), []);
+}
+
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "listens beyond loopback, which makes Windows' firewall ask the user"
+)]
+fn a_plain_listener_beyond_loopback_reports_it() {
     let wide =
         websocket::Listener::builder("0.0.0.0:0".parse().unwrap(), websocket::ServerTls::Plain)
             .plain_beyond_loopback(true)
