@@ -33,6 +33,7 @@ pub fn coqui_transport_web::prelude::LimitsSetters::handshake(self, impl core::c
 pub fn coqui_transport_web::prelude::LimitsSetters::idle(self, impl core::convert::Into<core::time::Duration>) -> Self
 pub fn coqui_transport_web::prelude::LimitsSetters::max_message(self, usize) -> Self
 pub fn coqui_transport_web::prelude::LimitsSetters::pending(self, usize) -> Self
+pub fn coqui_transport_web::prelude::LimitsSetters::pending_bytes(self, usize) -> Self
 pub fn coqui_transport_web::prelude::LimitsSetters::pending_datagrams(self, usize) -> Self
 pub fn coqui_transport_web::prelude::LimitsSetters::queued_bytes(self, usize) -> Self
 pub fn coqui_transport_web::prelude::LimitsSetters::send(self, impl core::convert::Into<core::time::Duration>) -> Self
@@ -483,6 +484,7 @@ pub coqui_transport_web::Limits::handshake: core::time::Duration
 pub coqui_transport_web::Limits::idle: core::time::Duration
 pub coqui_transport_web::Limits::max_message: usize
 pub coqui_transport_web::Limits::pending: usize
+pub coqui_transport_web::Limits::pending_bytes: usize
 pub coqui_transport_web::Limits::pending_datagrams: usize
 pub coqui_transport_web::Limits::queued_bytes: usize
 pub coqui_transport_web::Limits::send: core::time::Duration

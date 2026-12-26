@@ -183,7 +183,11 @@ impl Channel {
         // Holds no more than the read loop may read ahead, and the failure that ends it.
         let (to_reader, inbox) = mpsc::channel::<Received>();
         let handle = runtime.handle().clone();
-        let reading = Arc::new(Reading::new(limits.max_message, limits.pending));
+        let reading = Arc::new(Reading::new(
+            limits.max_message,
+            limits.pending,
+            limits.pending_bytes,
+        ));
         let room = Arc::new(Notify::new());
         let reader = handle
             .spawn(read_loop(
@@ -307,7 +311,7 @@ impl Datagrams for QuicDatagrams {
     }
 }
 
-/// Decodes the stream into messages, each under the bound for its position. Holding as many as the reader allows, it neither decodes
+/// Decodes the stream into messages, each under the bound for its position. Holding as much as the reader allows, it neither decodes
 /// nor reads until `room` says the reader took one or the limit rose, so QUIC flow control tells the peer to slow down rather than
 /// memory growing.
 async fn read_loop(
@@ -328,6 +332,7 @@ async fn read_loop(
         match decoder.next_frame() {
             Ok(Some(message)) => {
                 read += 1;
+                reading.hold(message.len());
                 if inbox.send(Ok(message)).is_err() {
                     return;
                 }
@@ -399,8 +404,8 @@ impl coqui_transport::Channel for Channel {
 
     fn receive(&self, timeout: Option<Duration>) -> Result<Option<Vec<u8>>, Failure> {
         let next = self.inbox.receive(timeout);
-        if matches!(next, Ok(Some(_))) {
-            self.reading.taken();
+        if let Ok(Some(message)) = &next {
+            self.reading.taken(message.len());
             self.room.notify_one();
         }
         next

@@ -565,7 +565,11 @@ impl Channel {
         let making_room = Arc::clone(&room);
         let behind = Arc::new(AtomicBool::new(false));
         let noting = Arc::clone(&behind);
-        let reading = Arc::new(Reading::new(limits.max_message, limits.pending));
+        let reading = Arc::new(Reading::new(
+            limits.max_message,
+            limits.pending,
+            limits.pending_bytes,
+        ));
         let current = Arc::clone(&reading);
         let (datagrams, for_worker) = if tagged {
             let pending = limits.pending_datagrams.max(1);
@@ -782,8 +786,8 @@ impl coqui_transport::Channel for Channel {
 
     fn receive(&self, timeout: Option<Duration>) -> Result<Option<Vec<u8>>, Failure> {
         let next = self.inbox.receive(timeout);
-        if matches!(next, Ok(Some(_))) {
-            self.reading.taken();
+        if let Ok(Some(message)) = &next {
+            self.reading.taken(message.len());
         }
         self.room_made();
         next
@@ -1339,7 +1343,7 @@ impl Worker {
         Ok(())
     }
 
-    /// Whether the reader holds as many messages as it lets this read ahead, so reading waits for it.
+    /// Whether as much waits for the reader as it lets this read ahead, so reading waits for it.
     fn behind(&self) -> bool {
         if self.reading.may_read(self.read) {
             return false;
@@ -1420,6 +1424,7 @@ impl Worker {
 
     fn arrived(&mut self, message: Vec<u8>) -> Result<(), Stop> {
         self.read += 1;
+        self.reading.hold(message.len());
         self.inbox.send(Ok(message)).map_err(|_| Stop::Closing)
     }
 

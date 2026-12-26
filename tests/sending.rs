@@ -285,6 +285,46 @@ fn a_read_ahead_of_0_is_one_message() {
     one_message_ahead(&client, &server, 0);
 }
 
+/// Held at a number of bytes, the driver reads the message that reaches it and nothing more until the reader takes one.
+fn as_many_bytes_ahead(client: &impl Channel, server: &impl Channel) {
+    small_then_large(client, 3);
+    assert_eq!(
+        delivered_after_lowering(server, 4),
+        [Ok(32), Ok(LARGE), Err(Failure::Protocol)]
+    );
+}
+
+fn pending_bytes(bytes: usize) -> Limits {
+    let mut value = Limits::default();
+    value.pending_bytes = bytes;
+    value
+}
+
+#[test]
+fn a_websocket_reads_as_many_bytes_ahead_as_it_may() {
+    let (client, server) = websocket_pair(Limits::default(), pending_bytes(33));
+    as_many_bytes_ahead(&client, &server);
+}
+
+#[test]
+fn a_webtransport_channel_reads_as_many_bytes_ahead_as_it_may() {
+    let (client, server) = webtransport_pair(Limits::default(), pending_bytes(33));
+    as_many_bytes_ahead(&client, &server);
+}
+
+#[test]
+fn a_reader_that_keeps_up_gets_every_message_past_the_bound_in_bytes() {
+    let (client, server) = websocket_pair(Limits::default(), pending_bytes(1));
+    for _ in 0..20 {
+        client.send(&[7; LARGE]).unwrap();
+        client.send(&[1; 32]).unwrap();
+    }
+    for _ in 0..20 {
+        assert_eq!(length(&server), Ok(LARGE));
+        assert_eq!(length(&server), Ok(32));
+    }
+}
+
 #[test]
 fn a_websocket_raising_its_read_ahead_lets_the_backlog_flow() {
     let (client, server) = websocket_pair(Limits::default(), {

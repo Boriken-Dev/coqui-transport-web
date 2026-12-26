@@ -24,6 +24,10 @@ pub struct Limits {
     /// and [`Channel::set_pending`](crate::Channel::set_pending) changes it for one. 0 is 1.
     #[map(default = Limits::default().pending)]
     pub pending: usize,
+    /// Bytes of messages read and held for a slow reader, from which on the driver stops reading from the peer: it holds fewer than
+    /// this and one more message. 0 is 1.
+    #[map(default = Limits::default().pending_bytes)]
+    pub pending_bytes: usize,
     /// How long opening may take in total: TCP or QUIC, TLS, and the HTTP upgrade.
     #[map(default = Limits::default().handshake)]
     pub handshake: Duration,
@@ -52,6 +56,7 @@ impl Default for Limits {
         Self {
             max_message: DEFAULT_MAX_MESSAGE,
             pending: 64,
+            pending_bytes: 64 * 1024 * 1024,
             handshake: Duration::from_secs(10),
             queued_bytes: 64 * 1024 * 1024,
             send: Duration::from_secs(30),
@@ -160,7 +165,7 @@ impl Drop for Finishing<'_> {
 }
 
 /// What a channel's reader lets its driver read: the largest message, by the message's position in the stream, and how many
-/// messages ahead of the reader. A staged bound takes effect at a position fixed when it is staged, however far the driver has
+/// messages and bytes ahead of the reader. A staged bound takes effect at a position fixed when it is staged, however far the driver has
 /// read ahead.
 #[derive(Debug)]
 pub(crate) struct Reading {
@@ -169,6 +174,9 @@ pub(crate) struct Reading {
     taken: core::sync::atomic::AtomicU64,
     // Messages read that the reader has not taken, past which the driver reads nothing more. At least 1.
     ahead: core::sync::atomic::AtomicUsize,
+    // Bytes of those messages, and how many stop the driver. At least 1.
+    held: core::sync::atomic::AtomicUsize,
+    ahead_bytes: usize,
 }
 
 #[derive(Debug)]
@@ -179,7 +187,7 @@ struct Bounds {
 }
 
 impl Reading {
-    pub(crate) const fn new(bytes: usize, ahead: usize) -> Self {
+    pub(crate) const fn new(bytes: usize, ahead: usize, ahead_bytes: usize) -> Self {
         Self {
             bounds: Mutex::new(Bounds {
                 now: bytes,
@@ -187,6 +195,8 @@ impl Reading {
             }),
             taken: core::sync::atomic::AtomicU64::new(0),
             ahead: core::sync::atomic::AtomicUsize::new(at_least_one(ahead)),
+            held: core::sync::atomic::AtomicUsize::new(0),
+            ahead_bytes: at_least_one(ahead_bytes),
         }
     }
 
@@ -196,12 +206,13 @@ impl Reading {
             .store(at_least_one(messages), core::sync::atomic::Ordering::SeqCst);
     }
 
-    /// Whether the driver may read the message at `position`, counted from the first it read: whether it holds fewer than the
-    /// limit for the reader.
+    /// Whether the driver may read the message at `position`, counted from the first it read: whether it holds fewer messages and
+    /// fewer bytes than the limits for the reader.
     pub(crate) fn may_read(&self, position: u64) -> bool {
         let held = position.saturating_sub(self.taken.load(core::sync::atomic::Ordering::SeqCst));
         let ahead = self.ahead.load(core::sync::atomic::Ordering::SeqCst);
         held < u64::try_from(ahead).unwrap_or(u64::MAX)
+            && self.held.load(core::sync::atomic::Ordering::SeqCst) < self.ahead_bytes
     }
 
     /// Replaces the bound for every message not yet read, and any staged change.
@@ -221,8 +232,16 @@ impl Reading {
         bounds.staged = Some((from, bytes));
     }
 
-    /// Called by the reader for each message `receive` returns.
-    pub(crate) fn taken(&self) {
+    /// Called by the driver for each message, before the reader can take it.
+    pub(crate) fn hold(&self, bytes: usize) {
+        self.held
+            .fetch_add(bytes, core::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Called by the reader for each message `receive` returns, with its length.
+    pub(crate) fn taken(&self, bytes: usize) {
+        self.held
+            .fetch_sub(bytes, core::sync::atomic::Ordering::SeqCst);
         self.taken
             .fetch_add(1, core::sync::atomic::Ordering::SeqCst);
     }
@@ -348,8 +367,8 @@ mod tests {
 
     #[test]
     fn a_staged_bound_starts_at_its_position_counted_from_what_the_reader_took() {
-        let bound = Reading::new(10, 64);
-        bound.taken();
+        let bound = Reading::new(10, 64, 1000);
+        bound.taken(0);
         bound.stage(1, 99);
         // The driver may ask in any order of time, but only ever for a later position.
         assert_eq!(bound.at(1), 10);
@@ -361,7 +380,7 @@ mod tests {
 
     #[test]
     fn setting_a_bound_replaces_a_staged_one() {
-        let bound = Reading::new(10, 64);
+        let bound = Reading::new(10, 64, 1000);
         bound.stage(2, 99);
         bound.set(20);
         assert_eq!(bound.at(5), 20);
@@ -371,10 +390,10 @@ mod tests {
 
     #[test]
     fn a_driver_reads_ahead_only_as_far_as_the_reader_allows() {
-        let reading = Reading::new(10, 1);
+        let reading = Reading::new(10, 1, 1000);
         assert!(reading.may_read(0));
         assert!(!reading.may_read(1));
-        reading.taken();
+        reading.taken(0);
         assert!(reading.may_read(1));
         reading.set_ahead(3);
         assert!(reading.may_read(3));
@@ -382,15 +401,31 @@ mod tests {
         // Lowered below what is held: nothing more is read until the reader has taken enough.
         reading.set_ahead(1);
         assert!(!reading.may_read(3));
-        reading.taken();
+        reading.taken(0);
         assert!(!reading.may_read(3));
-        reading.taken();
+        reading.taken(0);
         assert!(reading.may_read(3));
     }
 
     #[test]
+    fn a_driver_reads_ahead_only_as_many_bytes_as_the_reader_allows() {
+        let reading = Reading::new(10, 64, 15);
+        reading.hold(10);
+        assert!(reading.may_read(1));
+        reading.hold(5);
+        assert!(!reading.may_read(2));
+        reading.taken(10);
+        assert!(reading.may_read(2));
+        // 0 is 1: one message at a time, whatever its size.
+        let reading = Reading::new(10, 64, 0);
+        assert!(reading.may_read(0));
+        reading.hold(1);
+        assert!(!reading.may_read(1));
+    }
+
+    #[test]
     fn a_read_ahead_of_0_is_1() {
-        let reading = Reading::new(10, 0);
+        let reading = Reading::new(10, 0, 1000);
         assert!(reading.may_read(0));
         assert!(!reading.may_read(1));
         reading.set_ahead(0);

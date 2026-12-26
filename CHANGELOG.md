@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `Limits::pending_bytes` (64 MiB): a WebSocket or WebTransport driver stops reading from its peer once that many bytes of messages wait for a slow reader, as it does at `pending` messages.
 - `websocket::Answer` and `websocket::Taken`: a channel on the port of an HTTP server. The server answers the request with `Answer`'s headers and gives up the connection (the socket, its rustls session, what it had read), and `Answer::channel` runs the listener's driver on it, datagrams included. No web framework is a dependency.
 - `websocket::Channel::send_completed_until(message, deadline)`, which returns once the socket has taken the message whole (where `send` returns once it is queued) or `Failure::Timeout` at the deadline; `websocket::Channel::abort_without_drain()`, which ends the channel at once, dropping what is queued and sending no close frame; and `websocket::Pending::handshake_until(deadline)`, a handshake bounded by the caller's deadline as well as `Limits::handshake`. `send`, `send_timeout` and `close` are unchanged.
 
