@@ -119,6 +119,12 @@ impl core::convert::From<alloc::sync::Arc<rustls::server::server_conn::ServerCon
 pub fn coqui_transport_web::websocket::ServerTls::from(alloc::sync::Arc<rustls::server::server_conn::ServerConfig>) -> Self
 impl core::fmt::Debug for coqui_transport_web::websocket::ServerTls
 pub fn coqui_transport_web::websocket::ServerTls::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct coqui_transport_web::websocket::Answer
+impl coqui_transport_web::websocket::Answer
+pub fn coqui_transport_web::websocket::Answer::accept(&self) -> &str
+pub fn coqui_transport_web::websocket::Answer::channel(&self, coqui_transport_web::websocket::Taken, coqui_transport_web::Limits, coqui_transport_web::websocket::Frames) -> core::result::Result<coqui_transport_web::websocket::Channel, coqui_transport::failure::Failure>
+pub const fn coqui_transport_web::websocket::Answer::protocol(&self) -> core::option::Option<&'static str>
+pub fn coqui_transport_web::websocket::Answer::to<'a>(&[u8], impl core::iter::traits::collect::IntoIterator<Item = &'a str>) -> Self
 pub struct coqui_transport_web::websocket::Channel
 impl coqui_transport_web::websocket::Channel
 pub fn coqui_transport_web::websocket::Channel::abort_without_drain(&self)
@@ -234,6 +240,12 @@ pub fn coqui_transport_web::websocket::Pending::handshake_until(self, std::time:
 pub const fn coqui_transport_web::websocket::Pending::peer_addr(&self) -> core::net::socket_addr::SocketAddr
 impl core::fmt::Debug for coqui_transport_web::websocket::Pending
 pub fn coqui_transport_web::websocket::Pending::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct coqui_transport_web::websocket::Taken
+pub coqui_transport_web::websocket::Taken::read: alloc::vec::Vec<u8>
+pub coqui_transport_web::websocket::Taken::tcp: std::net::tcp::TcpStream
+pub coqui_transport_web::websocket::Taken::tls: core::option::Option<rustls::server::server_conn::connection::ServerConnection>
+impl core::fmt::Debug for coqui_transport_web::websocket::Taken
+pub fn coqui_transport_web::websocket::Taken::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub trait coqui_transport_web::websocket::DialerSettingsSetters: coqui_builder::builder::Holds<coqui_transport_web::websocket::DialerSettings> + core::marker::Sized
 pub fn coqui_transport_web::websocket::DialerSettingsSetters::datagrams(self, bool) -> Self
 pub fn coqui_transport_web::websocket::DialerSettingsSetters::frames(self, impl core::convert::Into<coqui_transport_web::websocket::Frames>) -> Self

@@ -956,6 +956,105 @@ impl Channel {
     }
 }
 
+/// What an HTTP server answers a WebSocket request with, so that a link can share its port, and how the connection it then
+/// gives up becomes a [`Channel`]: the same driver a [`Listener`] runs, on a socket somebody else accepted.
+///
+/// The server decides what a [`Listener`] would: who may ask (its own middleware, the `Origin`), and that the request is a
+/// `GET` with `Upgrade: websocket` and `Sec-WebSocket-Version: 13`. It answers `101 Switching Protocols` with
+/// `Connection: Upgrade`, `Upgrade: websocket`, `Sec-WebSocket-Accept` as [`accept`](Self::accept) and, when there is one,
+/// `Sec-WebSocket-Protocol` as [`protocol`](Self::protocol); then [`channel`](Self::channel) takes the connection. An
+/// HTTP/2 stream is no connection of its own and cannot be taken.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Answer {
+    accept: alloc::string::String,
+    datagrams: bool,
+}
+
+impl Answer {
+    /// The answer to a request's `Sec-WebSocket-Key` and the values of its `Sec-WebSocket-Protocol` headers, none when it has
+    /// none. The one protocol taken up is the one a [`Listener`] takes up, for datagrams beside the messages; another offered
+    /// is the server's to know and is not answered.
+    #[must_use]
+    pub fn to<'a>(key: &[u8], protocols: impl IntoIterator<Item = &'a str>) -> Self {
+        Self {
+            accept: tungstenite::handshake::derive_accept_key(key),
+            datagrams: protocols
+                .into_iter()
+                .flat_map(|value| value.split(','))
+                .any(|name| name.trim() == WS_DATAGRAMS_PROTOCOL),
+        }
+    }
+
+    /// The value of `Sec-WebSocket-Accept`.
+    #[must_use]
+    pub fn accept(&self) -> &str {
+        &self.accept
+    }
+
+    /// The value of `Sec-WebSocket-Protocol`; the header is left out when there is none.
+    #[must_use]
+    pub const fn protocol(&self) -> Option<&'static str> {
+        if self.datagrams {
+            Some(WS_DATAGRAMS_PROTOCOL)
+        } else {
+            None
+        }
+    }
+
+    /// The channel over the connection this answer went out on. It does not wait for the peer.
+    ///
+    /// # Errors
+    ///
+    /// Why the socket could not be taken over.
+    pub fn channel(
+        &self,
+        taken: Taken,
+        limits: Limits,
+        frames: Frames,
+    ) -> Result<Channel, Failure> {
+        let transport = Transport::new(taken.tcp);
+        let stream = match taken.tls {
+            None => Stream::Plain(transport),
+            Some(session) => Stream::Server(Box::new(StreamOwned::new(session, transport))),
+        };
+        let socket = WebSocket::from_partially_read(
+            stream,
+            taken.read,
+            tungstenite::protocol::Role::Server,
+            Some(config(limits)),
+        );
+        Channel::start(
+            socket,
+            limits,
+            frames,
+            self.datagrams,
+            #[cfg(feature = "webrtc")]
+            None,
+        )
+    }
+}
+
+/// A connection an HTTP server gives up whole after its `101`: nobody else reads or writes it, and it is in no runtime
+/// (`tokio::net::TcpStream::into_std`).
+pub struct Taken {
+    /// The socket.
+    pub tcp: TcpStream,
+    /// The TLS the server ran on it, its handshake done; `None` for plain WebSocket.
+    pub tls: Option<ServerConnection>,
+    /// What the server read past the request: a peer's first message may have come with it.
+    pub read: Vec<u8>,
+}
+
+impl fmt::Debug for Taken {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Taken")
+            .field("tcp", &self.tcp)
+            .field("tls", &self.tls.is_some())
+            .field("read", &self.read.len())
+            .finish()
+    }
+}
+
 #[cfg(feature = "webrtc")]
 impl Channel {
     /// The next offer or answer for a caller to carry to the peer, with
