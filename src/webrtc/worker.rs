@@ -27,6 +27,7 @@ use str0m::{Candidate, Event, IceConnectionState, IceCreds, Input, Output, Rtc};
 
 use super::Settings;
 use super::climb::{ANSWER, OFFER, Path, REFUSED};
+use super::holder::Holder;
 
 pub(super) const WAKER: Token = Token(0);
 const PUBLIC: Token = Token(1);
@@ -175,7 +176,7 @@ pub(super) struct Worker {
     // A check routes by the fragment it names, anything else by where it came from; neither can be claimed from another session.
     by_ufrag: HashMap<String, u64>,
     by_source: HashMap<SocketAddr, u64>,
-    relays_per_address: HashMap<IpAddr, usize>,
+    relays_per_holder: HashMap<Holder, usize>,
     // Sources whose connection ended, until when what they still send starts no relay unless it is a client's first packet.
     ended: HashMap<SocketAddr, Instant>,
     buffer: Vec<u8>,
@@ -224,7 +225,7 @@ impl Worker {
             sessions: HashMap::new(),
             by_ufrag: HashMap::new(),
             by_source: HashMap::new(),
-            relays_per_address: HashMap::new(),
+            relays_per_holder: HashMap::new(),
             ended: HashMap::new(),
             buffer: vec![0; BUFFER],
             unfinished: Vec::new(),
@@ -365,10 +366,10 @@ impl Worker {
             Role::Answer { peer, .. } => Some(peer.to_canonical()),
             Role::Offer => None,
         };
-        let held = peer.map_or(0, |peer| {
+        let held = peer.map(Holder::of).map_or(0, |holder| {
             self.sessions
                 .values()
-                .filter(|session| session.peer == Some(peer))
+                .filter(|session| session.peer.map(Holder::of) == Some(holder))
                 .count()
         });
         if self.sessions.len() >= self.settings.max_sessions
@@ -600,10 +601,10 @@ impl Worker {
     /// A relay's address is a loopback port the system hands out, so one can come back for another source. A Retry token names the
     /// address and lasts seconds: to use one there, a source must have been sent another's, which went only to that other.
     fn new_relay(&mut self, source: SocketAddr, quic: SocketAddr, now: Instant) -> Option<Token> {
-        let address = source.ip().to_canonical();
-        if self.relays_per_address.get(&address).copied().unwrap_or(0)
+        let holder = Holder::of(source.ip());
+        if self.relays_per_holder.get(&holder).copied().unwrap_or(0)
             >= self.settings.max_per_address
-            && !self.evict_unproven_from(address, now)
+            && !self.evict_unproven_from(holder, now)
         {
             return None;
         }
@@ -623,10 +624,7 @@ impl Worker {
             .ok()?;
         self.relays.insert(address, source);
         self.relay_by_source.insert(source, token);
-        *self
-            .relays_per_address
-            .entry(source.ip().to_canonical())
-            .or_default() += 1;
+        *self.relays_per_holder.entry(holder).or_default() += 1;
         self.relay_by_token.insert(
             token,
             Relay {
@@ -664,14 +662,14 @@ impl Worker {
         false
     }
 
-    /// Replaces the oldest relay of `address` that has completed no handshake, if it has had its chance to.
-    fn evict_unproven_from(&mut self, address: IpAddr, now: Instant) -> bool {
+    /// Replaces the oldest relay of `holder` that has completed no handshake, if it has had its chance to.
+    fn evict_unproven_from(&mut self, holder: Holder, now: Instant) -> bool {
         let oldest = self
             .relay_by_token
             .iter()
             .filter(|(_, relay)| {
                 !relay.proven
-                    && relay.source.ip().to_canonical() == address
+                    && Holder::of(relay.source.ip()) == holder
                     && now.saturating_duration_since(relay.born) >= YOUNG
             })
             .min_by_key(|(_, relay)| relay.born)
@@ -687,11 +685,11 @@ impl Worker {
             let _ = self.poll.registry().deregister(&mut relay.socket);
             self.relays.remove(relay.address);
             self.relay_by_source.remove(&relay.source);
-            let address = relay.source.ip().to_canonical();
-            if let Some(held) = self.relays_per_address.get_mut(&address) {
+            let holder = Holder::of(relay.source.ip());
+            if let Some(held) = self.relays_per_holder.get_mut(&holder) {
                 *held -= 1;
                 if *held == 0 {
-                    self.relays_per_address.remove(&address);
+                    self.relays_per_holder.remove(&holder);
                 }
             }
         }

@@ -7,6 +7,7 @@
 //! See [`Datagrams`](crate::Datagrams) for what a caller sees.
 
 mod climb;
+mod holder;
 mod sdp;
 mod worker;
 
@@ -79,8 +80,8 @@ pub struct Settings {
     /// this replaces the oldest that has completed no handshake in half a second, and is dropped if there is none.
     #[map(default = Settings::default().max_relays)]
     pub max_relays: usize,
-    /// QUIC sources, and data channels, one IP address holds at once. Behind a proxy every WebSocket client has the proxy's
-    /// address, which this then limits.
+    /// QUIC sources, and data channels, one IPv4 address or one IPv6 /64 holds at once. Behind a proxy every WebSocket client has the
+    /// proxy's address, which this then limits.
     #[map(default = Settings::default().max_per_address)]
     pub max_per_address: usize,
     /// Silence after which a relay ends. A source returning later gets a new one, which QUIC reads as a changed address. It should
