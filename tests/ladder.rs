@@ -1,4 +1,6 @@
 //! The port and the ladder over real sockets on loopback: a UDP path that a forwarder in the middle can lose, count or black-hole.
+// The ring provider, which rustls deprecates from 0.23.48 and this crate stays on.
+#![allow(deprecated)]
 #![allow(
     clippy::std_instead_of_core,
     clippy::std_instead_of_alloc,

@@ -1,6 +1,8 @@
 //! What channels held at their read-ahead cost while their readers wait, measured for the whole process, so this file holds one
 //! test.
 #![cfg(all(feature = "websocket", feature = "webtransport"))]
+// The ring provider, which rustls deprecates from 0.23.48 and this crate stays on.
+#![allow(deprecated)]
 #![allow(clippy::std_instead_of_core, clippy::std_instead_of_alloc)]
 
 mod cpu;

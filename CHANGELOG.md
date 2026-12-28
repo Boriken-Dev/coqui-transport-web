@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- rustls 0.23.48 is accepted; 0.23.49 is not, whose servers cost an older client's first connection one more round trip.
 - A `webtransport::Dialer` with no `local_addr` reaches a server on this machine from a loopback socket, not one open to every interface, so a firewall has nothing to ask about.
 - `coqui-transport` and `coqui-builder` are at revisions 518f6b6 and c51fa94; `allow_plain_websocket`, `require_same_host` and `fallback_with_pins` are described as the options they are, with their defaults (off, on, off).
 - `EndpointsBuilder::allow_plain_loopback` is replaced by `allow_plain_websocket`, which is not limited to loopback; Dart's `allowLocalPlainWebSocket` is `allowPlainWebSocket`.

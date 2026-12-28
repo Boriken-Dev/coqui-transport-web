@@ -12,6 +12,8 @@
 //!
 //! `cargo run --all-features --example ladder`
 
+// The ring provider, which rustls deprecates from 0.23.48 and this crate stays on.
+#![allow(deprecated)]
 #![allow(clippy::std_instead_of_core, clippy::std_instead_of_alloc)]
 
 use std::collections::HashMap;

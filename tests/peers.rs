@@ -1,5 +1,7 @@
 //! What a channel and a pending handshake tell about the peer, over real sockets on loopback. Each binds port 0.
 #![cfg(all(feature = "websocket", feature = "webtransport"))]
+// The ring provider, which rustls deprecates from 0.23.48 and this crate stays on.
+#![allow(deprecated)]
 #![allow(clippy::std_instead_of_core, clippy::std_instead_of_alloc)]
 
 use std::net::SocketAddr;

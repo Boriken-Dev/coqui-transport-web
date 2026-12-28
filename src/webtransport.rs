@@ -1017,6 +1017,10 @@ impl rustls::server::ResolvesServerCert for NoCertificate {
     }
 }
 
+#[allow(
+    deprecated,
+    reason = "rustls deprecates the ring provider from 0.23.48; this crate stays on it"
+)]
 fn unserved() -> Arc<ServerConfig> {
     Arc::new(
         ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))

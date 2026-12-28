@@ -1,5 +1,7 @@
 //! What one peer can do to a port and to the other peers on it, over real sockets on loopback: point it elsewhere, take over another's
 //! session, hold its room, or add datagrams inside the WebSocket.
+// The ring provider, which rustls deprecates from 0.23.48 and this crate stays on.
+#![allow(deprecated)]
 #![allow(
     clippy::std_instead_of_core,
     clippy::std_instead_of_alloc,

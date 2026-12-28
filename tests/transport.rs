@@ -1,6 +1,8 @@
 //! The channels as `coqui-transport` sees them: capabilities, the end of a channel, connectors and listeners, and the
 //! settings a dialer or listener reports.
 #![cfg(all(feature = "websocket", feature = "webtransport"))]
+// The ring provider, which rustls deprecates from 0.23.48 and this crate stays on.
+#![allow(deprecated)]
 #![allow(
     clippy::std_instead_of_core,
     clippy::std_instead_of_alloc,

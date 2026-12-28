@@ -1,6 +1,8 @@
 //! The UDP payload size settings of the WebTransport dialer and listener: that they reach quinn, and what they do on a path
 //! that refuses datagrams over a size, which a relay between the two ends stands in for.
 #![cfg(feature = "webtransport")]
+// The ring provider, which rustls deprecates from 0.23.48 and this crate stays on.
+#![allow(deprecated)]
 #![allow(
     clippy::std_instead_of_core,
     clippy::std_instead_of_alloc,

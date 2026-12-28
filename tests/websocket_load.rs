@@ -3,6 +3,8 @@
 //! A read timeout expiring just as data arrives fails the read on Windows, with OS error 997, about once in three thousand
 //! messages at this rate. So these keep many channels busy for long enough that a driver waiting that way would meet it.
 #![cfg(feature = "websocket")]
+// The ring provider, which rustls deprecates from 0.23.48 and this crate stays on.
+#![allow(deprecated)]
 #![allow(
     clippy::std_instead_of_core,
     clippy::std_instead_of_alloc,

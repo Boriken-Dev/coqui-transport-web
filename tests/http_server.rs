@@ -1,5 +1,7 @@
 //! A WebSocket on the port of an HTTP server: axum answers the request, and the connection it gives up becomes a channel.
 #![cfg(feature = "websocket")]
+// The ring provider, which rustls deprecates from 0.23.48 and this crate stays on.
+#![allow(deprecated)]
 #![allow(clippy::std_instead_of_core, clippy::std_instead_of_alloc)]
 
 use std::io::{Read, Write};
