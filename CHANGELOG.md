@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `websocket::Dialer::dial_detailed` says why a server refused the opening: `DialError::Refused` holds the HTTP status, `Retry-After` and up to 4 KiB of the body, as far as it came with the headers. It converts to `Failure::Permission`, which the other dials still answer.
 - `websocket::Channel` and `webtransport::Channel` implement `Channel::wake`, `unwake` and `can_wake`: a `receive` that waits without limit is ended from another thread without closing the channel, so a reader needs no timeout to come back and look.
 - `Limits::pending_bytes` (64 MiB): a WebSocket or WebTransport driver stops reading from its peer once that many bytes of messages wait for a slow reader, as it does at `pending` messages.
 - `websocket::Answer` and `websocket::Taken`: a channel on the port of an HTTP server. The server answers the request with `Answer`'s headers and gives up the connection (the socket, its rustls session, what it had read), and `Answer::channel` runs the listener's driver on it, datagrams included. No web framework is a dependency.
