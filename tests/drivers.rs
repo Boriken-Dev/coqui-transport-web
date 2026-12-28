@@ -1108,15 +1108,23 @@ fn websocket_datagrams_end_with_the_channel() {
 #[test]
 fn webtransport_and_websocket_serve_one_port_number_on_one_address() {
     let id = identity();
-    let tcp =
-        websocket::Listener::builder(loopback(), websocket::ServerTls::Config(server_tls(&id)))
+    // The system gives a free TCP port, whose number another program may hold for UDP: then another is asked for.
+    let (tcp, udp, port) = (0..20)
+        .find_map(|_| {
+            let tcp = websocket::Listener::builder(
+                loopback(),
+                websocket::ServerTls::Config(server_tls(&id)),
+            )
             .build()
             .unwrap();
-    let port = tcp.local_addr().unwrap().port();
-    let udp =
-        webtransport::Listener::builder(SocketAddr::new(loopback().ip(), port), server_tls(&id))
-            .build()
-            .unwrap();
+            let port = tcp.local_addr().unwrap().port();
+            let address = SocketAddr::new(loopback().ip(), port);
+            webtransport::Listener::builder(address, server_tls(&id))
+                .build()
+                .ok()
+                .map(|udp| (tcp, udp, port))
+        })
+        .expect("a port number free for TCP and UDP");
     assert_eq!(udp.local_addr().port(), port);
     let endpoints = Endpoints::builder()
         .address(format!("https://127.0.0.1:{port}/channel"))
