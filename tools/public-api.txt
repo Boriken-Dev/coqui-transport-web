@@ -110,6 +110,16 @@ pub fn coqui_transport_web::webrtc::SettingsSetters::public_address(self, impl c
 pub fn coqui_transport_web::webrtc::SettingsSetters::relay_idle(self, impl core::convert::Into<core::time::Duration>) -> Self
 pub fn coqui_transport_web::webrtc::SettingsSetters::signaling(self, impl core::convert::Into<coqui_transport_web::webrtc::Signaling>) -> Self
 pub mod coqui_transport_web::websocket
+#[non_exhaustive] pub enum coqui_transport_web::websocket::DialError
+pub coqui_transport_web::websocket::DialError::Failed(coqui_transport::failure::Failure)
+pub coqui_transport_web::websocket::DialError::Refused(coqui_transport_web::websocket::Refusal)
+impl core::convert::From<coqui_transport::failure::Failure> for coqui_transport_web::websocket::DialError
+pub fn coqui_transport_web::websocket::DialError::from(coqui_transport::failure::Failure) -> Self
+impl core::convert::From<coqui_transport_web::websocket::DialError> for coqui_transport::failure::Failure
+pub fn coqui_transport::failure::Failure::from(coqui_transport_web::websocket::DialError) -> Self
+impl core::error::Error for coqui_transport_web::websocket::DialError
+impl core::fmt::Display for coqui_transport_web::websocket::DialError
+pub fn coqui_transport_web::websocket::DialError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 #[non_exhaustive] pub enum coqui_transport_web::websocket::Frames
 pub coqui_transport_web::websocket::Frames::Binary
 pub coqui_transport_web::websocket::Frames::Text
@@ -164,6 +174,8 @@ pub fn coqui_transport_web::websocket::Connector::connect(&self, core::time::Dur
 pub struct coqui_transport_web::websocket::Dialer
 impl coqui_transport_web::websocket::Dialer
 pub fn coqui_transport_web::websocket::Dialer::builder() -> coqui_transport_web::websocket::DialerBuilder
+impl coqui_transport_web::websocket::Dialer
+pub fn coqui_transport_web::websocket::Dialer::dial_detailed(&self, &url::Url, core::time::Duration) -> core::result::Result<coqui_transport_web::websocket::Channel, coqui_transport_web::websocket::DialError>
 impl coqui_transport_web::websocket::Dialer
 pub fn coqui_transport_web::websocket::Dialer::non_defaults(&self) -> alloc::vec::Vec<coqui_builder::non_default::NonDefault>
 pub const fn coqui_transport_web::websocket::Dialer::plain_beyond_loopback(&self) -> bool
@@ -244,6 +256,12 @@ pub fn coqui_transport_web::websocket::Pending::handshake_until(self, std::time:
 pub const fn coqui_transport_web::websocket::Pending::peer_addr(&self) -> core::net::socket_addr::SocketAddr
 impl core::fmt::Debug for coqui_transport_web::websocket::Pending
 pub fn coqui_transport_web::websocket::Pending::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+#[non_exhaustive] pub struct coqui_transport_web::websocket::Refusal
+pub coqui_transport_web::websocket::Refusal::body: alloc::vec::Vec<u8>
+pub coqui_transport_web::websocket::Refusal::retry_after: core::option::Option<http::header::value::HeaderValue>
+pub coqui_transport_web::websocket::Refusal::status: u16
+impl core::fmt::Debug for coqui_transport_web::websocket::Refusal
+pub fn coqui_transport_web::websocket::Refusal::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct coqui_transport_web::websocket::Taken
 pub coqui_transport_web::websocket::Taken::read: alloc::vec::Vec<u8>
 pub coqui_transport_web::websocket::Taken::tcp: std::net::tcp::TcpStream

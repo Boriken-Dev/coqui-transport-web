@@ -623,6 +623,8 @@ impl fmt::Display for MtuError {
 impl core::error::Error for MtuError {}
 
 /// Dials WebTransport endpoints.
+///
+/// wtransport's session rejection carries no HTTP status.
 #[derive(Clone)]
 pub struct Dialer {
     tls: Tls,

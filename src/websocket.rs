@@ -1579,6 +1579,123 @@ fn endpoint_is_loopback(endpoint: &Url) -> bool {
     }
 }
 
+/// Why a WebSocket dial failed.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum DialError {
+    /// The dial failed without an HTTP refusal.
+    Failed(Failure),
+    /// An HTTP response refused to switch protocols.
+    Refused(Refusal),
+}
+
+impl fmt::Display for DialError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Failed(failure) => fmt::Display::fmt(failure, f),
+            Self::Refused(refusal) => {
+                write!(f, "WebSocket opening refused (HTTP {})", refusal.status)
+            }
+        }
+    }
+}
+
+impl core::error::Error for DialError {}
+
+impl From<Failure> for DialError {
+    fn from(failure: Failure) -> Self {
+        Self::Failed(failure)
+    }
+}
+
+impl From<DialError> for Failure {
+    fn from(error: DialError) -> Self {
+        match error {
+            DialError::Failed(failure) => failure,
+            DialError::Refused(_) => Self::Permission,
+        }
+    }
+}
+
+/// The HTTP response to a refused WebSocket opening.
+///
+/// The body and header are untrusted peer input. Formatting the error shows only
+/// the status.
+#[non_exhaustive]
+pub struct Refusal {
+    /// The HTTP status code.
+    pub status: u16,
+    /// The first Retry-After header value as received, when present.
+    pub retry_after: Option<HeaderValue>,
+    /// Untrusted text as bytes, at most 4 KiB. Only the prefix already read with
+    /// the headers is available, so this may be empty or end mid-character.
+    /// Chunk framing is removed. Content encodings are left in place.
+    pub body: Vec<u8>,
+}
+
+impl fmt::Debug for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Refusal")
+            .field("status", &self.status)
+            .finish()
+    }
+}
+
+impl Refusal {
+    fn from_response(response: tungstenite::http::Response<Option<Vec<u8>>>) -> Self {
+        use tungstenite::http::header::{CONTENT_LENGTH, RETRY_AFTER, TRANSFER_ENCODING};
+
+        let (head, body) = response.into_parts();
+        let mut body = body.unwrap_or_default();
+        body.truncate(4096);
+        if matches!(head.status.as_u16(), 204 | 304) || head.status.is_informational() {
+            body.clear();
+        } else if let Some(coding) = head.headers.get_all(TRANSFER_ENCODING).iter().next_back() {
+            if coding
+                .as_bytes()
+                .rsplit(|&byte| byte == b',')
+                .next()
+                .is_some_and(|last| last.trim_ascii().eq_ignore_ascii_case(b"chunked"))
+            {
+                body = Self::chunked_prefix(&body);
+            }
+        } else if let Some(length) = head
+            .headers
+            .get(CONTENT_LENGTH)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.trim().parse::<usize>().ok())
+        {
+            body.truncate(length);
+        }
+        Self {
+            status: head.status.as_u16(),
+            retry_after: head.headers.get(RETRY_AFTER).cloned(),
+            body,
+        }
+    }
+
+    fn chunked_prefix(mut bytes: &[u8]) -> Vec<u8> {
+        let mut body = Vec::new();
+        while let Ok(httparse::Status::Complete((offset, length))) =
+            httparse::parse_chunk_size(bytes)
+        {
+            if length == 0 {
+                break;
+            }
+            let data = &bytes[offset..];
+            let length = usize::try_from(length)
+                .unwrap_or(usize::MAX)
+                .min(data.len());
+            body.extend_from_slice(&data[..length]);
+            let Some(rest) = data[length..].strip_prefix(b"\r\n") else {
+                break;
+            };
+            bytes = rest;
+        }
+        body
+    }
+}
+
 /// Dials WebSocket endpoints.
 #[derive(Clone, Default)]
 pub struct Dialer {
@@ -1836,6 +1953,19 @@ impl crate::Dialer for Dialer {
         if kind != Kind::WebSocket {
             return Err(Failure::Unsupported);
         }
+        self.dial_detailed(endpoint, timeout).map_err(Failure::from)
+    }
+}
+
+impl Dialer {
+    /// Opens a WebSocket and returns a [`Refusal`] when the server answers without
+    /// switching protocols. The opening uses the shorter of the caller's timeout
+    /// and the configured handshake limit.
+    ///
+    /// The channel is open and unauthenticated. Other dial failures are
+    /// [`DialError::Failed`]. The refusal is what came with the response's headers: nothing
+    /// more is read or waited for.
+    pub fn dial_detailed(&self, endpoint: &Url, timeout: Duration) -> Result<Channel, DialError> {
         let timeout = timeout.min(self.limits.handshake);
         let deadline = Instant::now() + timeout;
         #[cfg(feature = "webrtc")]
@@ -1846,7 +1976,7 @@ impl crate::Dialer for Dialer {
             && !self.plain_beyond_loopback
             && !endpoint_is_loopback(endpoint)
         {
-            return Err(Failure::Permission);
+            return Err(Failure::Permission.into());
         }
         let tcp = Self::open_tcp(endpoint, deadline, self.local)?;
         #[cfg(feature = "webrtc")]
@@ -1871,7 +2001,7 @@ impl crate::Dialer for Dialer {
                 let session = ClientConnection::new(tls, name).map_err(|_| Failure::Protocol)?;
                 Stream::Client(Box::new(StreamOwned::new(session, Transport::new(tcp))))
             }
-            _ => return Err(Failure::Unsupported),
+            _ => return Err(Failure::Unsupported.into()),
         };
         let mut request = endpoint
             .as_str()
@@ -1891,8 +2021,11 @@ impl crate::Dialer for Dialer {
         let (socket, _response) =
             tungstenite::client::client_with_config(request, stream, Some(config(self.limits)))
                 .map_err(|error| match error {
-                    HandshakeError::Interrupted(_) => Failure::Timeout,
-                    HandshakeError::Failure(error) => ws_failure(&error),
+                    HandshakeError::Interrupted(_) => Failure::Timeout.into(),
+                    HandshakeError::Failure(tungstenite::Error::Http(response)) => {
+                        DialError::Refused(Refusal::from_response(*response))
+                    }
+                    HandshakeError::Failure(error) => ws_failure(&error).into(),
                 })?;
         #[cfg(feature = "webrtc")]
         let plan = match (self.webrtc, addresses) {
@@ -1915,6 +2048,7 @@ impl crate::Dialer for Dialer {
             #[cfg(feature = "webrtc")]
             plan,
         )
+        .map_err(DialError::from)
     }
 }
 

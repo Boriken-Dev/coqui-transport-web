@@ -4,7 +4,7 @@ Header-file-style reference for the `coqui-transport-web` crate: every public it
 
 | Feature | Adds | Default |
 | --- | --- | --- |
-| `websocket` | `websocket::{Channel, Dialer, Frames, Listener}`, on `tungstenite`, `rustls`, `mio` and `socket2` | off |
+| `websocket` | `websocket::{Channel, Dialer, DialError, Frames, Listener, Refusal}`, on `tungstenite`, `rustls`, `mio` and `socket2` | off |
 | `webtransport` | `webtransport::{Channel, Dialer, Listener}`, on `wtransport`, with a small runtime inside | off |
 | `webrtc` | `webrtc::{Port, Settings, Signaling}`, and a WebSocket channel that climbs onto a data channel, on `str0m`; implies both others | off |
 
@@ -339,6 +339,9 @@ impl DialerBuilder {                          // derived; every setter takes and
 pub fn Dialer::settings(&self) -> DialerSettings
 pub const fn Dialer::plain_beyond_loopback(&self) -> bool
 pub fn Dialer::non_defaults(&self) -> Vec<NonDefault>   // every DialerSettings key that differs, by key path
+pub fn Dialer::dial_detailed(&self, endpoint: &Url, timeout: Duration) -> Result<Channel, DialError>
+#[non_exhaustive] pub enum DialError { Failed(Failure), Refused(Refusal) }  // Debug, Display, Error, From<Failure>; Failure: From<DialError>
+#[non_exhaustive] pub struct Refusal { pub status: u16, pub retry_after: Option<tungstenite::http::HeaderValue>, pub body: Vec<u8> }  // Debug shows status
 pub struct Connector                                                        // Clone, Debug; a coqui_transport::Connector
 pub const fn Connector::new(dialer: Dialer, endpoint: Url) -> Self          // connect(timeout) dials that endpoint, each call with a clone of the dialer
 pub fn Listener::builder(address: SocketAddr, tls: impl Into<ServerTls>) -> ListenerBuilder   // ServerTls::{Plain, Config(Arc<rustls::ServerConfig>)}, non_exhaustive; From<Arc<ServerConfig>>; ListenerBuilder::new().address(address).tls(tls)
@@ -400,7 +403,16 @@ own runtime and with a limit: not at all when hyper's `read_buf` holds something
 Both listeners are `coqui_transport::Listener`s: `accept()` with no timeout waits for the next connection, and a failed handshake
 fails that call only. Their own `accept(timeout)` is the inherent method; call the trait's as `coqui_transport::Listener::accept(&l)`.
 
+`Dialer::dial_detailed` returns `DialError::Refused` for an HTTP response that declines the upgrade, over TCP or TLS.
+The body is untrusted text as bytes. It has at most 4 KiB, and can be empty or partial because the dial uses only what arrived
+with the headers. Chunk framing is removed and content encodings are left intact. The first Retry-After header is kept as
+received. `Debug` and `Display` show the refusal's status alone. It blocks, as every dial does.
+`Failure::from(error)` gives `Permission` for a refusal and the original failure otherwise. The `Dialer` trait, `Connector` and
+`connect` still return `Failure`. A browser exposes neither the HTTP status nor the body to the page.
+
 ## WebTransport (`coqui_transport_web::webtransport`, feature `webtransport`)
+
+The WebTransport dependency discards the HTTP status of a refused session. The dialer reports `Failure::Unsupported`.
 
 ```rust
 pub struct Channel                          // implements coqui_transport_web::Channel

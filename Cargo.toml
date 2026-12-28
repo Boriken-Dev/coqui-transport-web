@@ -21,7 +21,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 [features]
 default = []
 # `websocket::{Dialer, Listener}`: blocking WebSocket drivers, with TLS from the caller's rustls config.
-websocket = ["dep:tungstenite", "dep:rustls", "dep:mio", "dep:socket2"]
+websocket = ["dep:tungstenite", "dep:httparse", "dep:rustls", "dep:mio", "dep:socket2"]
 # `webtransport::{Dialer, Listener}`: WebTransport drivers over a small runtime inside the driver.
 webtransport = ["dep:wtransport", "dep:tokio", "dep:rustls"]
 # `webrtc::Port`: one UDP port for WebTransport and WebRTC data channels, and a WebSocket channel that climbs onto one.
@@ -38,6 +38,8 @@ url = "2.5"
 
 # Same choice and floor as guatiao-source-remote: no default features, TLS comes from the caller.
 tungstenite = { version = "0.30", optional = true, default-features = false, features = ["handshake"] }
+# Reads the chunk sizes of a refused opening's body; already beneath tungstenite.
+httparse = { version = "1", optional = true }
 # Below 0.23.49, whose servers answer an older client's first connection with a second hello, one more round trip. The family stays on
 # ring, which 0.23.48 deprecates for lacking post-quantum key exchange, until it moves to aws-lc-rs.
 rustls = { version = ">=0.23, <0.23.49", optional = true, default-features = false, features = ["ring", "std", "tls12"] }
