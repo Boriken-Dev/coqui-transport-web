@@ -9,7 +9,7 @@ use std::sync::{Mutex, PoisonError};
 
 use super::worker::{Command, Opening, Role};
 use super::{Port, Settings, Signaling, sdp};
-use crate::pump::{Inbox, Received};
+use crate::pump::{Feed, Inbox, inbox};
 use coqui_transport::Delivery;
 use coqui_transport::Failure;
 
@@ -50,14 +50,16 @@ enum Outgoing {
     /// To the WebSocket's worker, which is then woken.
     Worker(SyncSender<Vec<u8>>, Box<dyn Fn() + Send + Sync>),
     /// To a caller to carry.
-    Caller(SyncSender<Received>),
+    Caller(Feed),
 }
 
 /// The channel's data path as both workers and its callers see it.
 pub(crate) struct Path {
     open: AtomicBool,
     max_size: usize,
-    inbox: Mutex<Option<SyncSender<Received>>>,
+    inbox: Mutex<Option<Feed>>,
+    // How many `inbox` holds for a slow reader.
+    pending: usize,
     dropped: Arc<AtomicU64>,
     watchers: Mutex<Vec<Sender<Delivery>>>,
     outgoing: Mutex<Option<Outgoing>>,
@@ -75,7 +77,7 @@ impl Path {
                 }
             }
             Some(Outgoing::Caller(queue)) => {
-                let _ = queue.try_send(Ok(signal));
+                let _ = queue.push_within(signal, SIGNALS);
             }
             None => {}
         }
@@ -118,7 +120,7 @@ impl Path {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .as_ref()
-                .is_some_and(|inbox| inbox.try_send(Ok(datagram)).is_ok());
+                .is_some_and(|inbox| inbox.push_within(datagram, self.pending).is_ok());
         if !kept {
             self.count_dropped();
         }
@@ -154,7 +156,7 @@ impl Climb {
     /// `signals` takes what the WebSocket's worker is to send, and `wake` tells it to look.
     pub(crate) fn new(
         plan: Plan,
-        inbox: SyncSender<Received>,
+        arrived: Feed,
         dropped: Arc<AtomicU64>,
         pending: usize,
         signals: SyncSender<Vec<u8>>,
@@ -167,8 +169,8 @@ impl Climb {
         let (outgoing, from_caller) = match settings.signaling {
             Signaling::OnChannel => (Outgoing::Worker(signals, wake), None),
             Signaling::ByCaller => {
-                let (queue, caller) = mpsc::sync_channel(SIGNALS);
-                (Outgoing::Caller(queue), Some(Inbox::new(caller)))
+                let (queue, caller) = inbox();
+                (Outgoing::Caller(queue), Some(caller))
             }
         };
         let (to_send, to_session) = mpsc::sync_channel(pending.max(1));
@@ -178,7 +180,8 @@ impl Climb {
             path: Arc::new(Path {
                 open: AtomicBool::new(false),
                 max_size: settings.path_mtu.saturating_sub(OVERHEAD).min(LARGEST),
-                inbox: Mutex::new(Some(inbox)),
+                inbox: Mutex::new(Some(arrived)),
+                pending: pending.max(1),
                 dropped,
                 watchers: Mutex::new(Vec::new()),
                 outgoing: Mutex::new(Some(outgoing)),
@@ -412,6 +415,7 @@ mod tests {
             open: AtomicBool::new(false),
             max_size: LARGEST,
             inbox: Mutex::new(None),
+            pending: 1,
             dropped: Arc::new(AtomicU64::new(0)),
             watchers: Mutex::new(Vec::new()),
             outgoing: Mutex::new(None),

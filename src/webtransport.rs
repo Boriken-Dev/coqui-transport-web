@@ -12,7 +12,6 @@ use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use core::time::Duration;
 use std::io;
-use std::sync::mpsc::{self, Sender, SyncSender};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 use rustls::{ClientConfig, ServerConfig};
@@ -35,7 +34,9 @@ use coqui_transport::{Capabilities, Carrier, Datagrams, Delivery};
 use crate::endpoint::CertificatePin;
 use crate::fallback::Kind;
 use crate::frame::{self, Decoder};
-use crate::pump::{Abandon, Admission, Cancel, Inbox, Limits, Reading, Received, bind_failure};
+use crate::pump::{
+    Abandon, Admission, Cancel, Feed, Inbox, Limits, Reading, Refused, bind_failure, inbox,
+};
 #[cfg(feature = "webrtc")]
 use crate::webrtc::Port;
 use coqui_builder::{Describe, NonDefault};
@@ -181,7 +182,7 @@ impl Channel {
         #[cfg(feature = "webrtc")] port: Option<Port>,
     ) -> Self {
         // Holds no more than the read loop may read ahead, and the failure that ends it.
-        let (to_reader, inbox) = mpsc::channel::<Received>();
+        let (to_reader, inbox) = inbox();
         let handle = runtime.handle().clone();
         let reading = Arc::new(Reading::new(
             limits.max_message,
@@ -219,7 +220,7 @@ impl Channel {
             });
         }
         Self {
-            inbox: Inbox::new(inbox),
+            inbox,
             connection,
             send: Mutex::new(Some(send)),
             reader,
@@ -248,18 +249,19 @@ struct QuicDatagrams {
 
 impl QuicDatagrams {
     fn start(connection: &Arc<Connection>, pending: usize, handle: &Handle) -> Self {
-        let (to_reader, inbox) = mpsc::sync_channel::<Received>(pending.max(1));
+        let (to_reader, inbox) = inbox();
         let dropped = Arc::new(AtomicU64::new(0));
         let reader = handle
             .spawn(read_datagrams(
                 Arc::clone(connection),
                 to_reader,
+                pending.max(1),
                 Arc::clone(&dropped),
             ))
             .abort_handle();
         Self {
             connection: Arc::clone(connection),
-            inbox: Inbox::new(inbox),
+            inbox,
             dropped,
             reader,
         }
@@ -269,16 +271,17 @@ impl QuicDatagrams {
 /// Never waits on the reader: a datagram that finds no room is gone, which is what a datagram may be, and is counted.
 async fn read_datagrams(
     connection: Arc<Connection>,
-    inbox: SyncSender<Received>,
+    inbox: Feed,
+    pending: usize,
     dropped: Arc<AtomicU64>,
 ) {
     while let Ok(datagram) = connection.receive_datagram().await {
-        match inbox.try_send(Ok(datagram.payload().to_vec())) {
+        match inbox.push_within(datagram.payload().to_vec(), pending) {
             Ok(()) => {}
-            Err(mpsc::TrySendError::Full(_)) => {
+            Err(Refused::Full) => {
                 dropped.fetch_add(1, Ordering::Relaxed);
             }
-            Err(mpsc::TrySendError::Disconnected(_)) => return,
+            Err(Refused::Ended) => return,
         }
     }
 }
@@ -314,12 +317,7 @@ impl Datagrams for QuicDatagrams {
 /// Decodes the stream into messages, each under the bound for its position. Holding as much as the reader allows, it neither decodes
 /// nor reads until `room` says the reader took one or the limit rose, so QUIC flow control tells the peer to slow down rather than
 /// memory growing.
-async fn read_loop(
-    mut recv: RecvStream,
-    reading: Arc<Reading>,
-    room: Arc<Notify>,
-    inbox: Sender<Received>,
-) {
+async fn read_loop(mut recv: RecvStream, reading: Arc<Reading>, room: Arc<Notify>, inbox: Feed) {
     let mut read = 0_u64;
     let mut decoder = Decoder::new(reading.at(read));
     let mut chunk = vec![0_u8; READ_CHUNK];
@@ -333,14 +331,14 @@ async fn read_loop(
             Ok(Some(message)) => {
                 read += 1;
                 reading.hold(message.len());
-                if inbox.send(Ok(message)).is_err() {
+                if inbox.push(message).is_err() {
                     return;
                 }
                 continue;
             }
             Ok(None) => {}
             Err(_) => {
-                let _ = inbox.send(Err(Failure::Protocol));
+                inbox.fail(Failure::Protocol);
                 return;
             }
         }
@@ -348,7 +346,7 @@ async fn read_loop(
             Ok(Some(count)) => count,
             Ok(None) => return,
             Err(_) => {
-                let _ = inbox.send(Err(Failure::PathLost));
+                inbox.fail(Failure::PathLost);
                 return;
             }
         };
@@ -409,6 +407,18 @@ impl coqui_transport::Channel for Channel {
             self.room.notify_one();
         }
         next
+    }
+
+    fn wake(&self) {
+        self.inbox.wake();
+    }
+
+    fn unwake(&self) {
+        self.inbox.unwake();
+    }
+
+    fn can_wake(&self) -> bool {
+        true
     }
 
     fn set_max_message(&self, bytes: usize) {

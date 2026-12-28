@@ -1,9 +1,11 @@
 //! What the drivers share: the bounds, and the one place a received message waits.
 
+use alloc::collections::VecDeque;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::time::Duration;
-use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
 
 use crate::frame::DEFAULT_MAX_MESSAGE;
 use coqui_transport::Failure;
@@ -313,51 +315,156 @@ impl core::fmt::Debug for Admission {
     }
 }
 
-/// What the driver's worker hands to the channel's reader. An `Err` ends the channel.
-pub(crate) type Received = Result<Vec<u8>, Failure>;
-
-/// The receiving half of a channel. A failure stays: every later read reports it again.
-#[derive(Debug)]
-pub(crate) struct Inbox {
-    queue: Mutex<Receiver<Received>>,
-    ended: Mutex<Option<Result<(), Failure>>>,
+/// What a driver's worker leaves for the channel's reader, and what ends the reader's wait.
+#[derive(Debug, Default)]
+struct Queue {
+    messages: VecDeque<Vec<u8>>,
+    /// How many [`Feed`]s are left. With none and no message, the channel has ended.
+    feeds: usize,
+    /// Why it ended, when not in order. Met after the messages before it.
+    failure: Option<Failure>,
+    /// A `wake` no `receive` has spent.
+    woken: bool,
+    /// The reader is gone: what arrives is no one's.
+    abandoned: bool,
 }
 
+#[derive(Debug, Default)]
+struct Waiting {
+    queue: Mutex<Queue>,
+    arrived: Condvar,
+}
+
+impl Waiting {
+    fn lock(&self) -> MutexGuard<'_, Queue> {
+        self.queue.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// The queue between a driver and its channel's reader.
+pub(crate) fn inbox() -> (Feed, Inbox) {
+    let waiting = Arc::new(Waiting::default());
+    waiting.lock().feeds = 1;
+    (Feed(Arc::clone(&waiting)), Inbox(waiting))
+}
+
+/// Why a [`Feed`] did not take a message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Refused {
+    /// As many are held as the caller allows.
+    Full,
+    /// Nobody will read it.
+    Ended,
+}
+
+/// The driver's half: the channel ends in order when the last clone of it is dropped.
+#[derive(Debug)]
+pub(crate) struct Feed(Arc<Waiting>);
+
+impl Feed {
+    /// Adds a message.
+    pub(crate) fn push(&self, message: Vec<u8>) -> Result<(), Refused> {
+        self.push_within(message, usize::MAX)
+    }
+
+    /// Adds a message unless `most` are held already.
+    pub(crate) fn push_within(&self, message: Vec<u8>, most: usize) -> Result<(), Refused> {
+        let mut queue = self.0.lock();
+        if queue.abandoned || queue.failure.is_some() {
+            return Err(Refused::Ended);
+        }
+        if queue.messages.len() >= most {
+            return Err(Refused::Full);
+        }
+        queue.messages.push_back(message);
+        drop(queue);
+        self.0.arrived.notify_one();
+        Ok(())
+    }
+
+    /// Ends the channel with `failure`, which the reader meets after what is already held. The first one stays.
+    pub(crate) fn fail(&self, failure: Failure) {
+        self.0.lock().failure.get_or_insert(failure);
+        self.0.arrived.notify_all();
+    }
+}
+
+impl Clone for Feed {
+    fn clone(&self) -> Self {
+        self.0.lock().feeds += 1;
+        Self(Arc::clone(&self.0))
+    }
+}
+
+impl Drop for Feed {
+    fn drop(&mut self) {
+        self.0.lock().feeds -= 1;
+        self.0.arrived.notify_all();
+    }
+}
+
+/// The receiving half of a channel. An end stays: every later read reports it again.
+#[derive(Debug)]
+pub(crate) struct Inbox(Arc<Waiting>);
+
 impl Inbox {
-    pub(crate) fn new(queue: Receiver<Received>) -> Self {
-        Self {
-            queue: Mutex::new(queue),
-            ended: Mutex::new(None),
+    /// The next message; `Ok(None)` when the worker ended in order, which it does by dropping its [`Feed`], or the failure that
+    /// ended it. A message or the end spends a [`wake`](Self::wake).
+    pub(crate) fn receive(&self, timeout: Option<Duration>) -> Result<Option<Vec<u8>>, Failure> {
+        // A timeout past what the clock holds is none.
+        let until = timeout.and_then(|limit| Instant::now().checked_add(limit));
+        let mut queue = self.0.lock();
+        loop {
+            let ended = queue.failure.is_some() || queue.feeds == 0;
+            if ended || !queue.messages.is_empty() {
+                queue.woken = false;
+                return match (queue.messages.pop_front(), queue.failure) {
+                    (Some(message), _) => Ok(Some(message)),
+                    (None, Some(failure)) => Err(failure),
+                    (None, None) => Ok(None),
+                };
+            }
+            if core::mem::take(&mut queue.woken) {
+                return Err(Failure::Timeout);
+            }
+            queue = match until {
+                None => self
+                    .0
+                    .arrived
+                    .wait(queue)
+                    .unwrap_or_else(PoisonError::into_inner),
+                Some(until) => {
+                    let left = until.saturating_duration_since(Instant::now());
+                    if left.is_zero() {
+                        return Err(Failure::Timeout);
+                    }
+                    self.0
+                        .arrived
+                        .wait_timeout(queue, left)
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .0
+                }
+            };
         }
     }
 
-    /// The next message; `Ok(None)` when the worker ended in order, which it does by dropping its
-    /// sender, or by sending the failure that ended it.
-    pub(crate) fn receive(&self, timeout: Option<Duration>) -> Result<Option<Vec<u8>>, Failure> {
-        if let Some(ended) = *self.ended.lock().unwrap_or_else(PoisonError::into_inner) {
-            return ended.map(|()| None);
-        }
-        let queue = self.queue.lock().unwrap_or_else(PoisonError::into_inner);
-        let next = match timeout {
-            None => queue.recv().map_err(|_| RecvTimeoutError::Disconnected),
-            Some(limit) if limit.is_zero() => queue.try_recv().map_err(|error| match error {
-                TryRecvError::Empty => RecvTimeoutError::Timeout,
-                TryRecvError::Disconnected => RecvTimeoutError::Disconnected,
-            }),
-            Some(limit) => queue.recv_timeout(limit),
-        };
-        match next {
-            Ok(Ok(message)) => Ok(Some(message)),
-            Ok(Err(failure)) => {
-                *self.ended.lock().unwrap_or_else(PoisonError::into_inner) = Some(Err(failure));
-                Err(failure)
-            }
-            Err(RecvTimeoutError::Timeout) => Err(Failure::Timeout),
-            Err(RecvTimeoutError::Disconnected) => {
-                *self.ended.lock().unwrap_or_else(PoisonError::into_inner) = Some(Ok(()));
-                Ok(None)
-            }
-        }
+    /// Ends one blocked `receive`, or the next, with [`Failure::Timeout`].
+    pub(crate) fn wake(&self) {
+        self.0.lock().woken = true;
+        self.0.arrived.notify_all();
+    }
+
+    /// Cancels a wake no `receive` has spent.
+    pub(crate) fn unwake(&self) {
+        self.0.lock().woken = false;
+    }
+}
+
+impl Drop for Inbox {
+    fn drop(&mut self) {
+        let mut queue = self.0.lock();
+        queue.abandoned = true;
+        queue.messages.clear();
     }
 }
 

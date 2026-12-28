@@ -134,6 +134,7 @@ impl coqui_transport_web::websocket::Channel
 pub fn coqui_transport_web::websocket::Channel::deliver_signal(&self, &[u8]) -> core::result::Result<(), coqui_transport::failure::Failure>
 pub fn coqui_transport_web::websocket::Channel::next_signal(&self, core::option::Option<core::time::Duration>) -> core::result::Result<core::option::Option<alloc::vec::Vec<u8>>, coqui_transport::failure::Failure>
 impl coqui_transport::channel::Channel for coqui_transport_web::websocket::Channel
+pub fn coqui_transport_web::websocket::Channel::can_wake(&self) -> bool
 pub fn coqui_transport_web::websocket::Channel::capabilities(&self) -> coqui_transport::capabilities::Capabilities
 pub fn coqui_transport_web::websocket::Channel::close(&self)
 pub fn coqui_transport_web::websocket::Channel::datagrams(&self) -> core::option::Option<&dyn coqui_transport::channel::Datagrams>
@@ -147,6 +148,8 @@ pub fn coqui_transport_web::websocket::Channel::set_max_receive(&self, usize)
 pub fn coqui_transport_web::websocket::Channel::set_max_receive_after(&self, usize, usize) -> core::result::Result<(), coqui_transport::failure::Failure>
 pub fn coqui_transport_web::websocket::Channel::set_max_send(&self, usize)
 pub fn coqui_transport_web::websocket::Channel::set_pending(&self, usize) -> core::result::Result<(), coqui_transport::failure::Failure>
+pub fn coqui_transport_web::websocket::Channel::unwake(&self)
+pub fn coqui_transport_web::websocket::Channel::wake(&self)
 impl core::fmt::Debug for coqui_transport_web::websocket::Channel
 pub fn coqui_transport_web::websocket::Channel::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::ops::drop::Drop for coqui_transport_web::websocket::Channel
@@ -287,6 +290,7 @@ impl core::fmt::Debug for coqui_transport_web::webtransport::ServerTls
 pub fn coqui_transport_web::webtransport::ServerTls::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct coqui_transport_web::webtransport::Channel
 impl coqui_transport::channel::Channel for coqui_transport_web::webtransport::Channel
+pub fn coqui_transport_web::webtransport::Channel::can_wake(&self) -> bool
 pub fn coqui_transport_web::webtransport::Channel::capabilities(&self) -> coqui_transport::capabilities::Capabilities
 pub fn coqui_transport_web::webtransport::Channel::close(&self)
 pub fn coqui_transport_web::webtransport::Channel::datagrams(&self) -> core::option::Option<&dyn coqui_transport::channel::Datagrams>
@@ -300,6 +304,8 @@ pub fn coqui_transport_web::webtransport::Channel::set_max_receive(&self, usize)
 pub fn coqui_transport_web::webtransport::Channel::set_max_receive_after(&self, usize, usize) -> core::result::Result<(), coqui_transport::failure::Failure>
 pub fn coqui_transport_web::webtransport::Channel::set_max_send(&self, usize)
 pub fn coqui_transport_web::webtransport::Channel::set_pending(&self, usize) -> core::result::Result<(), coqui_transport::failure::Failure>
+pub fn coqui_transport_web::webtransport::Channel::unwake(&self)
+pub fn coqui_transport_web::webtransport::Channel::wake(&self)
 impl core::fmt::Debug for coqui_transport_web::webtransport::Channel
 pub fn coqui_transport_web::webtransport::Channel::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::ops::drop::Drop for coqui_transport_web::webtransport::Channel

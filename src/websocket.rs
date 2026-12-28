@@ -15,7 +15,7 @@ use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering, fence};
 use core::time::Duration;
 use std::io::{self, IoSlice, Read, Write};
 use std::net::{TcpListener, TcpStream, ToSocketAddrs};
-use std::sync::mpsc::{self, Sender, SyncSender, TrySendError};
+use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::thread;
 use std::time::Instant;
@@ -35,7 +35,7 @@ use coqui_transport::{Capabilities, Carrier, Datagrams, Delivery};
 
 use crate::fallback::Kind;
 use crate::frame::{self, WS_DATAGRAMS_PROTOCOL, WsPart};
-use crate::pump::{Abandon, Admission, Cancel, Inbox, Limits, Reading, Received, bind_failure};
+use crate::pump::{Abandon, Admission, Cancel, Feed, Inbox, Limits, Reading, bind_failure, inbox};
 #[cfg(feature = "webrtc")]
 use crate::webrtc::{Climb, Plan, Port, Settings};
 use coqui_builder::{Builder, Describe, NonDefault};
@@ -488,7 +488,9 @@ impl Datagrams for WsDatagrams {
 /// The worker's end of [`WsDatagrams`].
 struct WorkerDatagrams {
     outgoing: mpsc::Receiver<Vec<u8>>,
-    inbox: SyncSender<Received>,
+    inbox: Feed,
+    // How many `inbox` holds for a slow reader.
+    pending: usize,
     dropped: Arc<AtomicU64>,
     wanted: Arc<AtomicBool>,
     max_size: usize,
@@ -517,7 +519,7 @@ impl WorkerDatagrams {
         }
         let kept = self.wanted.load(Ordering::SeqCst)
             && body.len() <= self.max_size
-            && self.inbox.try_send(Ok(body.to_vec())).is_ok();
+            && self.inbox.push_within(body.to_vec(), self.pending).is_ok();
         if !kept {
             self.dropped.fetch_add(1, Ordering::Relaxed);
         }
@@ -557,7 +559,7 @@ impl Channel {
             .map_err(|e| io_failure(&e))?;
         let waker = Arc::new(Waker::new(poll.registry(), CALLER).map_err(|e| io_failure(&e))?);
         // Holds no more than the worker may read ahead, and the failure that ends it.
-        let (to_reader, inbox) = mpsc::channel::<Received>();
+        let (to_reader, from_worker) = inbox();
         let (to_worker, outgoing) = mpsc::sync_channel::<Vec<u8>>(OUTGOING);
         let queued = Arc::new(AtomicUsize::new(0));
         let draining = Arc::clone(&queued);
@@ -574,7 +576,7 @@ impl Channel {
         let (datagrams, for_worker) = if tagged {
             let pending = limits.pending_datagrams.max(1);
             let (send, to_send) = mpsc::sync_channel(pending);
-            let (arrived, inbox) = mpsc::sync_channel(pending);
+            let (arrived, datagrams) = inbox();
             let dropped = Arc::new(AtomicU64::new(0));
             let wanted = Arc::new(AtomicBool::new(false));
             #[cfg(feature = "webrtc")]
@@ -607,7 +609,7 @@ impl Channel {
                 Some(WsDatagrams {
                     outgoing: send,
                     waker: Arc::clone(&waker),
-                    inbox: Inbox::new(inbox),
+                    inbox: datagrams,
                     dropped: Arc::clone(&dropped),
                     wanted: Arc::clone(&wanted),
                     max_size: limits.websocket_datagram,
@@ -617,6 +619,7 @@ impl Channel {
                 Some(WorkerDatagrams {
                     outgoing: to_send,
                     inbox: arrived,
+                    pending,
                     dropped,
                     wanted,
                     max_size: limits.websocket_datagram,
@@ -659,7 +662,7 @@ impl Channel {
             })
             .map_err(|_| Failure::Unsupported)?;
         Ok(Self {
-            inbox: Inbox::new(inbox),
+            inbox: from_worker,
             outgoing: Mutex::new(Some(to_worker)),
             submitted: AtomicU64::new(0),
             queued,
@@ -791,6 +794,18 @@ impl coqui_transport::Channel for Channel {
         }
         self.room_made();
         next
+    }
+
+    fn wake(&self) {
+        self.inbox.wake();
+    }
+
+    fn unwake(&self) {
+        self.inbox.unwake();
+    }
+
+    fn can_wake(&self) -> bool {
+        true
     }
 
     fn set_max_message(&self, bytes: usize) {
@@ -1162,7 +1177,7 @@ struct Worker {
     socket: WebSocket<Stream>,
     poll: Poll,
     events: Events,
-    inbox: Sender<Received>,
+    inbox: Feed,
     behind: Arc<AtomicBool>,
     outgoing: mpsc::Receiver<Vec<u8>>,
     frames: Frames,
@@ -1425,7 +1440,7 @@ impl Worker {
     fn arrived(&mut self, message: Vec<u8>) -> Result<(), Stop> {
         self.read += 1;
         self.reading.hold(message.len());
-        self.inbox.send(Ok(message)).map_err(|_| Stop::Closing)
+        self.inbox.push(message).map_err(|_| Stop::Closing)
     }
 
     /// Sends what it can. A peer that takes nothing for `Limits::send` while there is something to send ends the channel.
@@ -1491,7 +1506,7 @@ impl Worker {
 
     /// The failure, behind what came in before it. A channel being closed has no reader left to tell.
     fn report(&self, failure: Failure) {
-        let _ = self.inbox.send(Err(failure));
+        self.inbox.fail(failure);
     }
 
     /// Whether everything got to the socket, for as long as the peer keeps taking it.
