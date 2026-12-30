@@ -35,13 +35,13 @@ use crate::endpoint::CertificatePin;
 use crate::fallback::Kind;
 use crate::frame::{self, Decoder};
 use crate::pump::{
-    Abandon, Admission, Cancel, Feed, Inbox, Limits, Reading, Refused, bind_failure, inbox,
-    origin_allowed,
+    Abandon, Admission, Cancel, Feed, Inbox, Limits, ListenError, Reading, Refused, bind_failure,
+    first_pending, inbox, origin_allowed,
 };
 #[cfg(feature = "webrtc")]
 use crate::webrtc::Port;
 use coqui_builder::{Describe, NonDefault};
-use coqui_transport::Failure;
+use coqui_transport::{Failure, ListenFault};
 
 const READ_CHUNK: usize = 16 * 1024;
 
@@ -1384,36 +1384,50 @@ impl Listener {
         self.address
     }
 
-    /// Waits for one session and its first stream, within the handshake limit once a session arrives.
+    /// Waits for one session and its first stream, within the handshake limit once a session arrives. A source admission
+    /// refuses is passed over and the wait goes on.
     ///
     /// # Errors
     ///
     /// [`Failure::Timeout`] when no session arrived within `timeout` or a handshake took too long;
-    /// [`Failure::Permission`] for a refused origin; otherwise why the session failed.
+    /// [`Failure::Permission`] for a refused origin; otherwise why the session or the listener failed.
     pub fn accept(&self, timeout: Option<Duration>) -> Result<Channel, Failure> {
-        self.next(timeout)?.handshake()
+        first_pending(timeout, |left| self.next(left))?.handshake()
     }
 
     /// Waits for one session from a validated source and returns it before its handshake, so a server can run handshakes on
     /// threads of its own. UDP sources are forgeable, so a source is sent to retry first, and only then judged by admission.
+    /// `None` when none came within `timeout`.
     ///
     /// # Errors
     ///
-    /// [`Failure::Timeout`] when none arrived within `timeout`.
-    pub fn next(&self, timeout: Option<Duration>) -> Result<Pending, Failure> {
+    /// A [`ListenError`], whose [`fault`](ListenError::fault) says what to do. [`ListenFault::Connection`]: a source admission
+    /// refuses, as [`Failure::Permission`], so ask again. [`ListenFault::Listener`]: the endpoint ended, as it does for good
+    /// when its UDP socket fails, so the listener takes nothing more. The system's error is not to be had by then, so no
+    /// [`ListenFault::Resources`] is told here. On a [`Binding::Port`] the public socket is the port's, whose failures the
+    /// listener does not see: it then only answers `None`.
+    pub fn next(&self, timeout: Option<Duration>) -> Result<Option<Pending>, ListenError> {
         let deadline = timeout.map(|limit| std::time::Instant::now() + limit);
         loop {
             let incoming = match deadline {
                 Some(deadline) => {
                     let left = deadline.saturating_duration_since(std::time::Instant::now());
-                    self.runtime
-                        .block_on(bounded(left, self.endpoint.accept()))
-                        .map_err(|_| Failure::Timeout)?
+                    let waited = self.runtime.block_on(bounded(left, self.endpoint.accept()));
+                    let Ok(incoming) = waited else {
+                        return Ok(None);
+                    };
+                    incoming
                 }
                 None => self.runtime.block_on(self.endpoint.accept()),
-            }
-            // The listener holds its endpoint open, so it ends only with the runtime.
-            .ok_or(Failure::PathLost)?;
+            };
+            // quinn ends an endpoint's driver on a receive error of its socket, keeps the error to its log, and from then on
+            // answers no connection.
+            let Some(incoming) = incoming else {
+                return Err(ListenError {
+                    fault: ListenFault::Listener,
+                    failure: Failure::PathLost,
+                });
+            };
             if !incoming.remote_address_validated() {
                 // Only a source already validated cannot be sent to retry, and this one was not.
                 let _ = incoming.retry();
@@ -1423,10 +1437,10 @@ impl Listener {
             let source = self.source(seen);
             if !self.admits(source) {
                 incoming.refuse();
-                continue;
+                return Err(ListenError::REFUSED);
             }
             let local = self.local_of(&incoming);
-            return Ok(Pending {
+            return Ok(Some(Pending {
                 incoming,
                 peer: source.unwrap_or(seen),
                 local,
@@ -1441,7 +1455,7 @@ impl Listener {
                 runtime: Arc::clone(&self.runtime),
                 #[cfg(feature = "webrtc")]
                 port: self.port.clone(),
-            });
+            }));
         }
     }
 }
@@ -1593,6 +1607,21 @@ impl Pending {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_listener_whose_endpoint_closed_says_it_ended() {
+        let address = SocketAddr::from(([127, 0, 0, 1], 0));
+        let listener = Listener::builder(address, unserved()).build().unwrap();
+        listener.endpoint.close(quinn::VarInt::from_u32(0), b"");
+        let ended = ListenError {
+            fault: ListenFault::Listener,
+            failure: Failure::PathLost,
+        };
+        for wait in [Some(Duration::from_secs(5)), None] {
+            assert_eq!(listener.next(wait).map(|_| ()), Err(ended), "{wait:?}");
+        }
+        assert_eq!(listener.accept(None).map(|_| ()), Err(Failure::PathLost));
+    }
 
     #[test]
     fn a_certificate_alert_reads_as_one_and_no_other_alert_does() {

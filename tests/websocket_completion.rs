@@ -136,7 +136,7 @@ fn a_handshake_ends_at_the_callers_deadline_when_that_is_before_the_limit() {
     let address = listener.local_addr().unwrap();
     // Connects and says nothing, so the handshake has nothing to read.
     let silent = TcpStream::connect(address).unwrap();
-    let pending = listener.next(Some(WAIT)).unwrap();
+    let pending = listener.next(Some(WAIT)).unwrap().unwrap();
     let started = Instant::now();
     let outcome = pending.handshake_until(started + Duration::from_millis(300));
     // The default handshake limit is ten seconds.

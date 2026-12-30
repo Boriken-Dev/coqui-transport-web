@@ -13,7 +13,7 @@ MSRV Rust 1.89. A default build depends on `url`, `coqui-builder` and `coqui-tra
 
 Imports: the crate root holds the channel contract (`Channel`, `Datagrams`, `Delivery`, `Failure`, `Capabilities`, `Carrier`,
 re-exported from `coqui-transport`, which defines them), `connect`, `Dialer`, `FailureExt`, `Endpoints`, `NonDefault` and, with a
-driver feature, `Limits`, `Admission` and `Cancel`. Public modules: `frame`, `prelude`, `webrtc`, `websocket`, `webtransport`.
+driver feature, `Limits`, `Admission`, `Cancel`, `ListenError` and `ListenFault`. Public modules: `frame`, `prelude`, `webrtc`, `websocket`, `webtransport`.
 
 `prelude` re-exports the settings setters traits (`LimitsSetters`, `WebSocketDialerSettingsSetters`, `WebSocketListenerSettingsSetters`, `WebTransportDialerSettingsSetters`, `WebTransportListenerSettingsSetters`, `WebrtcSettingsSetters`) for a builder in another crate that holds one of these settings types. This crate's own builders have the setters as methods and need no import.
 
@@ -314,6 +314,29 @@ pub fn cancel(&self) -> bool          // whether this call stopped a handshake t
 
 A cancel before or during `Pending::handshake`, from any thread, makes it return `Failure::Cancelled` at once and closes the connection: a WebSocket's socket, or a WebTransport session (one not yet accepted is refused, which its dialer reads as `Failure::Permission`). Once the handshake has finished, a cancel does nothing and returns `false`. A server WebSocket handshake waits on the socket's readiness, its deadline and a cancel together, on the caller's thread and no other.
 
+## Listening failures (crate root, with a driver feature)
+
+```rust
+pub struct ListenError { pub fault: ListenFault, pub failure: Failure }   // Copy; Eq, Debug, Display, Error; Failure: From<ListenError>
+pub use coqui_transport::ListenFault;   // { Connection, Resources, Listener }; ListenFault::of(&std::io::Error) -> ListenFault
+```
+
+What a listener's `next` answers when it gives no connection for another reason than time (no connection in time is `Ok(None)`).
+`fault` says what a host does, `failure` what happened.
+
+| `fault` | What happened | What a host does | WebSocket | WebTransport |
+| --- | --- | --- | --- | --- |
+| `Connection` | one connection was not taken | asks again | admission refused it (`Failure::Permission`), or it broke before it was taken | admission refused it (`Failure::Permission`) |
+| `Resources` | no descriptor or memory for another; it stays queued | waits, then asks again | yes | never told |
+| `Listener` | the listener takes nothing more | ends it | any other error of accepting | its endpoint ended (`Failure::PathLost`) |
+
+A WebTransport endpoint ends for good when its UDP socket fails (quinn stops it and only logs the system's error), so that is
+`Listener`, and no lack of descriptors or memory can be told there. On a `Binding::Port` the public socket is the port's, whose
+failures its listener does not see: `next` then only answers `Ok(None)`.
+
+A listener's `accept`, and `coqui_transport::Listener::accept`, answer a `Failure`: they pass over a source admission refuses and
+return every other failure, after a pause of up to 100 ms when there was no descriptor or memory.
+
 ## WebSocket (`coqui_transport_web::websocket`, feature `websocket`)
 
 ```rust
@@ -365,7 +388,7 @@ impl ListenerBuilder {                        // derived; no Clone
 pub fn Listener::plain_beyond_loopback(&self) -> bool
 pub fn Listener::non_defaults(&self) -> Vec<NonDefault>
 pub fn Listener::local_addr(&self) -> Result<SocketAddr, Failure>
-pub fn Listener::next(&self, timeout: Option<Duration>) -> Result<Pending, Failure>
+pub fn Listener::next(&self, timeout: Option<Duration>) -> Result<Option<Pending>, ListenError>   // Ok(None): none came in time
 pub const fn Pending::peer_addr(&self) -> SocketAddr                         // the source Listener::next admitted
 pub fn Pending::canceller(&self) -> Cancel                                   // abandons the handshake from another thread
 pub fn Pending::handshake(self) -> Result<Channel, Failure>
@@ -383,7 +406,7 @@ pub fn Channel::next_signal(&self, timeout: Option<Duration>) -> Result<Option<V
 pub fn Channel::deliver_signal(&self, signal: &[u8]) -> Result<(), Failure>                        // feature webrtc, Signaling::ByCaller
 ```
 
-`ServerTls::Plain` on a non-loopback address is `BuildError::Failed(Failure::Permission)` at `build`, unless `plain_beyond_loopback(true)` makes the deliberate choice. A dialer refuses `ws://` beyond loopback with `Failure::Permission` before connecting, unless `plain_beyond_loopback(true)`. A listener or dialer that allows it says so in `plain_beyond_loopback()` and in its `Debug`, for the host to show; neither prints. `Endpoints` takes `ws://` on any host when `allow_plain_websocket(true)`. `accept` runs one handshake, bounded in total by `Limits::handshake`. `Listener::next` returns a `Pending` before its handshake, for a server that runs `Pending::handshake` on threads of its own so one slow peer cannot hold up others. `send` answers `Failure::NoProgress` at once while `Limits::queued_bytes`, or 256 messages, wait to be sent; `send_timeout` waits for room instead, woken by the worker only while a sender waits, and answers why the worker ended once it has: `Failure::Protocol` when either end refused what the other sent, otherwise `Failure::PathLost`. A message over the bound a reader set, or one that breaks the wire, ends the channel with a close code saying so (1009, 1002, 1003 or 1007): the reading end reports `Failure::Protocol`, and so does the sending end once the close arrives, to its reader and its senders. The reading end then reads and discards what the peer still sends until the peer closes, for up to 500 ms, so the close is not lost to a reset. `close` returns once what was queued has gone, or the peer has taken nothing for `Limits::send`. Each channel has a worker thread that sleeps on its socket and on its callers, so an idle channel takes no CPU and a message goes as soon as it is sent; the wait holds up to two file handles beside the socket. `Failure::Certificate` means a certificate was rejected, by this side or the peer's; any other TLS error is `Failure::Protocol`, since one forged record can cause it.
+`ServerTls::Plain` on a non-loopback address is `BuildError::Failed(Failure::Permission)` at `build`, unless `plain_beyond_loopback(true)` makes the deliberate choice. A dialer refuses `ws://` beyond loopback with `Failure::Permission` before connecting, unless `plain_beyond_loopback(true)`. A listener or dialer that allows it says so in `plain_beyond_loopback()` and in its `Debug`, for the host to show; neither prints. `Endpoints` takes `ws://` on any host when `allow_plain_websocket(true)`. `accept` runs one handshake, bounded in total by `Limits::handshake`, passing over a source admission refuses. `Listener::next` returns a `Pending` before its handshake, for a server that runs `Pending::handshake` on threads of its own so one slow peer cannot hold up others. `send` answers `Failure::NoProgress` at once while `Limits::queued_bytes`, or 256 messages, wait to be sent; `send_timeout` waits for room instead, woken by the worker only while a sender waits, and answers why the worker ended once it has: `Failure::Protocol` when either end refused what the other sent, otherwise `Failure::PathLost`. A message over the bound a reader set, or one that breaks the wire, ends the channel with a close code saying so (1009, 1002, 1003 or 1007): the reading end reports `Failure::Protocol`, and so does the sending end once the close arrives, to its reader and its senders. The reading end then reads and discards what the peer still sends until the peer closes, for up to 500 ms, so the close is not lost to a reset. `close` returns once what was queued has gone, or the peer has taken nothing for `Limits::send`. Each channel has a worker thread that sleeps on its socket and on its callers, so an idle channel takes no CPU and a message goes as soon as it is sent; the wait holds up to two file handles beside the socket. `Failure::Certificate` means a certificate was rejected, by this side or the peer's; any other TLS error is `Failure::Protocol`, since one forged record can cause it.
 
 **On an HTTP server's port.** The server judges the request (who may ask, the `Origin`, `GET`, `Upgrade: websocket`, version 13),
 answers `101` with `Answer`'s headers, and gives up the connection whole: the socket out of its runtime, the TLS session, and what it
@@ -458,7 +481,7 @@ impl ListenerBuilder {                                  // derived; no Clone
 pub fn Listener::settings(&self) -> ListenerSettings
 pub fn Listener::non_defaults(&self) -> Vec<NonDefault>
 pub const fn Listener::local_addr(&self) -> SocketAddr
-pub fn Listener::next(&self, timeout: Option<Duration>) -> Result<Pending, Failure>
+pub fn Listener::next(&self, timeout: Option<Duration>) -> Result<Option<Pending>, ListenError>   // Ok(None): none came in time
 pub const fn Pending::peer_addr(&self) -> SocketAddr                         // the source admission judged; on a Port the client's, not its relay's
 pub const fn Pending::local_addr(&self) -> SocketAddr                        // the address the client reached; on a wildcard bind the one it sent to, on a Port the port's
 pub fn Pending::canceller(&self) -> Cancel                                   // abandons the handshake from another thread
@@ -477,7 +500,7 @@ pub struct MtuError                                                            /
 
 `mtu` (a setting of both builders, keys `mtu.initial`, `mtu.min`, `mtu.discovery`, `mtu.upper_bound`) sets the UDP payload sizes of that side's connections; each end searches on its own and the two directions of a path need not agree. The defaults are quinn's, so nothing changes unless set. `initial` is the size used before discovery measures the path: larger is more efficient where the path carries it, and a path that does not drops those packets until black-hole detection falls to `min`, stalling meanwhile. `min` is what the path is known to carry, and Initial packets are padded to it: above what the path carries, no connection opens. `discovery` off keeps the size at `initial` (no probe is ever lost; a path that could carry more is not used to the full). `upper_bound` is how far discovery searches (quinn caps it at 65527): every probe above the path's size is lost, which on a tunnel with a smaller MTU than 1452 a host may log as a send error (Windows 10040, 1389-byte datagrams); set it to the path's size, or turn discovery off. A datagram's `max_size` follows the size in force. `initial` or `min` below 1200 is `Failure::Unsupported` from `build` (quinn would raise it silently); `Mtu::check` says which value. Dart and JS have no such setting.
 
-`Listener::next` sends a source to retry first, since UDP sources are forgeable, then judges it by admission, and `Pending::handshake` completes it. A source admission refuses, or a `Pending` dropped before its handshake, is closed with QUIC's CONNECTION_REFUSED, which its dialer reports as `Failure::Permission` and never falls back from. The client cannot tell that from any QUIC server refusing a connection (quinn also does when it runs out of connection IDs), and anyone who saw its first packet can forge one, as with a TCP reset. Each dialer and listener runs its own runtime, and its calls block. Inside an async runtime, call them from its blocking pool.
+`Listener::next` sends a source to retry first, since UDP sources are forgeable, then judges it by admission, and `Pending::handshake` completes it. A source admission refuses, or a `Pending` dropped before its handshake, is closed with QUIC's CONNECTION_REFUSED, which its dialer reports as `Failure::Permission` and never falls back from. `next` answers a source admission refuses as `ListenFault::Connection`; `accept` passes over it. The client cannot tell that from any QUIC server refusing a connection (quinn also does when it runs out of connection IDs), and anyone who saw its first packet can forge one, as with a TCP reset. Each dialer and listener runs its own runtime, and its calls block. Inside an async runtime, call them from its blocking pool.
 
 `send` waits up to `Limits::send` for the peer's flow control, then ends the stream with `Failure::NoProgress`. `send_timeout(Some(t))` waits `t` instead: `Failure::Timeout` if nothing of the message went, and the channel goes on; `Failure::NoProgress` if part of it went, and the stream ends, since nothing can follow half a frame. Flow control often takes part of a message before it stops, so expect either. `send_timeout(None)` is `send`.
 

@@ -1059,7 +1059,7 @@ fn admission_judges_the_real_source_and_not_the_relay() {
     assert!(refused.is_err());
     assert!(matches!(
         listener.next(Some(Duration::from_millis(500))),
-        Err(Failure::Timeout)
+        Ok(None)
     ));
 }
 

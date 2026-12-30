@@ -266,7 +266,7 @@ fn a_pending_websocket_names_the_source_it_admitted() {
         .build()
         .unwrap();
     let tcp = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-    let pending = listener.next(Some(WAIT)).unwrap();
+    let pending = listener.next(Some(WAIT)).unwrap().unwrap();
     assert_eq!(pending.peer_addr(), tcp.local_addr().unwrap());
     assert_eq!(*noted.lock().unwrap(), [pending.peer_addr()]);
 }
@@ -291,7 +291,7 @@ fn a_pending_webtransport_session_names_the_source_it_admitted() {
                 .unwrap()
                 .dial(Kind::WebTransport, &url, Duration::from_secs(3));
     });
-    let pending = listener.next(Some(WAIT)).unwrap();
+    let pending = listener.next(Some(WAIT)).unwrap().unwrap();
     assert_eq!(*noted.lock().unwrap(), [pending.peer_addr()]);
     assert!(pending.peer_addr().ip().is_loopback());
     assert_ne!(pending.peer_addr(), listener.local_addr());
@@ -339,7 +339,7 @@ fn a_websocket_dialer_bound_to_a_local_address_is_admitted_from_it() {
         near.send(b"open").unwrap();
         near
     });
-    let pending = listener.next(Some(WAIT)).unwrap();
+    let pending = listener.next(Some(WAIT)).unwrap().unwrap();
     assert_eq!(pending.peer_addr().ip(), second_loopback().ip());
     assert_eq!(*noted.lock().unwrap(), [pending.peer_addr()]);
     let far = pending.handshake().unwrap();
@@ -374,7 +374,7 @@ fn a_webtransport_dialer_bound_to_a_local_address_is_admitted_from_it() {
         near.send(b"open").unwrap();
         near
     });
-    let pending = listener.next(Some(WAIT)).unwrap();
+    let pending = listener.next(Some(WAIT)).unwrap().unwrap();
     assert_eq!(pending.peer_addr().ip(), second_loopback().ip());
     assert_eq!(*noted.lock().unwrap(), [pending.peer_addr()]);
     let far = pending.handshake().unwrap();
@@ -398,10 +398,10 @@ fn a_dialer_whose_local_address_cannot_reach_the_endpoint_says_so() {
             .dial(Kind::WebSocket, &url, WAIT);
         assert_eq!(dialed.err(), Some(Failure::Unsupported), "{local}");
     }
-    assert_eq!(
-        listener.next(Some(Duration::from_millis(200))).err(),
-        Some(Failure::Timeout)
-    );
+    assert!(matches!(
+        listener.next(Some(Duration::from_millis(200))),
+        Ok(None)
+    ));
     let quic = webtransport::Listener::builder(loopback(), server_tls(&id, &id, Ask::Nothing))
         .build()
         .unwrap();
@@ -437,7 +437,7 @@ fn a_pending_session_on_a_port_names_the_client_and_not_its_relay() {
                 .unwrap()
                 .dial(Kind::WebTransport, &url, Duration::from_secs(3));
     });
-    let pending = listener.next(Some(WAIT)).unwrap();
+    let pending = listener.next(Some(WAIT)).unwrap().unwrap();
     assert_eq!(*noted.lock().unwrap(), [pending.peer_addr()]);
     drop(pending);
     client.join().unwrap();
@@ -527,7 +527,7 @@ fn a_wildcard_webtransport_listener_builds_tls_from_the_source_and_the_address_r
     let (listener, noted) = noting_tls("0.0.0.0:0".parse().unwrap(), &server);
     let port = listener.local_addr().port();
     let accepted = thread::spawn(move || {
-        let pending = listener.next(Some(WAIT)).unwrap();
+        let pending = listener.next(Some(WAIT)).unwrap().unwrap();
         let addresses = (pending.peer_addr(), pending.local_addr());
         (addresses, pending.handshake().unwrap())
     });

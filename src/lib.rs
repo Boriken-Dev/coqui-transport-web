@@ -20,6 +20,9 @@ pub mod websocket;
 pub mod webtransport;
 
 pub use coqui_builder::NonDefault;
+#[cfg(any(feature = "websocket", feature = "webtransport"))]
+#[cfg_attr(docsrs, doc(cfg(any(feature = "websocket", feature = "webtransport"))))]
+pub use coqui_transport::ListenFault;
 pub use coqui_transport::{Capabilities, Carrier, Channel, Datagrams, Delivery, Failure};
 pub use endpoint::{CertificatePin, EndpointError, Endpoints, EndpointsBuilder};
 pub use fallback::{
@@ -27,7 +30,7 @@ pub use fallback::{
 };
 #[cfg(any(feature = "websocket", feature = "webtransport"))]
 #[cfg_attr(docsrs, doc(cfg(any(feature = "websocket", feature = "webtransport"))))]
-pub use pump::{Admission, Cancel, Limits};
+pub use pump::{Admission, Cancel, Limits, ListenError};
 
 /// The settings setters, for a builder in another crate that holds one of these settings types. A builder of this crate has them
 /// as methods and needs none of this. Names the two drivers share are prefixed by the driver.

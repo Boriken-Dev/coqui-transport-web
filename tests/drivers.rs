@@ -15,8 +15,8 @@ use std::time::{Duration, Instant};
 
 use coqui_transport_web::websocket::{self, Frames};
 use coqui_transport_web::{
-    CertificatePin, Channel, Dialer, Endpoints, Failure, FailureExt, Kind, Limits, NoPreflight,
-    Phase, Recovery, webtransport,
+    CertificatePin, Channel, Dialer, Endpoints, Failure, FailureExt, Kind, Limits, ListenFault,
+    NoPreflight, Phase, Recovery, webtransport,
 };
 use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
 use url::Url;
@@ -516,7 +516,7 @@ fn a_peer_dribbling_its_handshake_gets_no_longer_than_the_total_limit_and_holds_
             thread::sleep(Duration::from_millis(100));
         }
     });
-    let pending = listener.next(Some(WAIT)).unwrap();
+    let pending = listener.next(Some(WAIT)).unwrap().unwrap();
     let started = Instant::now();
     assert!(pending.handshake().is_err());
     assert!(
@@ -1263,7 +1263,9 @@ fn a_source_webtransport_admission_refuses_is_told_so_and_does_not_fall_back() {
         refused.recovery(Kind::WebTransport, Phase::Opening, true),
         Recovery::Deny
     );
-    assert_eq!(serving.join().unwrap(), Err(Failure::Timeout));
+    let told = serving.join().unwrap().unwrap_err();
+    assert_eq!(told.fault, ListenFault::Connection);
+    assert_eq!(told.failure, Failure::Permission);
 }
 
 #[test]
@@ -1434,7 +1436,7 @@ fn a_websocket_handshake_can_be_abandoned_from_another_thread() {
     let address = listener.local_addr().unwrap();
     // A peer that connects and says nothing.
     let silent = std::net::TcpStream::connect(address).unwrap();
-    let pending = listener.next(Some(WAIT)).unwrap();
+    let pending = listener.next(Some(WAIT)).unwrap().unwrap();
     let cancel = pending.canceller();
     let started = Instant::now();
     let handshaking = thread::spawn(move || pending.handshake().map(|_| ()));
@@ -1446,7 +1448,7 @@ fn a_websocket_handshake_can_be_abandoned_from_another_thread() {
     assert!(ended(&silent));
     // Cancelled before it starts.
     let _quiet = std::net::TcpStream::connect(address).unwrap();
-    let pending = listener.next(Some(WAIT)).unwrap();
+    let pending = listener.next(Some(WAIT)).unwrap().unwrap();
     assert!(pending.canceller().cancel());
     assert_eq!(pending.handshake().map(|_| ()), Err(Failure::Cancelled));
     // Once it finished, a cancel changes nothing.
@@ -1457,7 +1459,7 @@ fn a_websocket_handshake_can_be_abandoned_from_another_thread() {
             .unwrap()
             .dial(Kind::WebSocket, &url, WAIT)
     });
-    let pending = listener.next(Some(WAIT)).unwrap();
+    let pending = listener.next(Some(WAIT)).unwrap().unwrap();
     let cancel = pending.canceller();
     let channel = pending.handshake().unwrap();
     assert!(!cancel.cancel());
@@ -1504,7 +1506,7 @@ fn a_webtransport_handshake_can_be_abandoned_from_another_thread() {
         let connection = endpoint.connect(session).await.unwrap();
         tokio::time::timeout(WAIT, connection.closed()).await
     });
-    let pending = listener.next(Some(WAIT)).unwrap();
+    let pending = listener.next(Some(WAIT)).unwrap().unwrap();
     let cancel = pending.canceller();
     let started = Instant::now();
     let handshaking = thread::spawn(move || pending.handshake().map(|_| ()));
@@ -1519,13 +1521,13 @@ fn a_webtransport_handshake_can_be_abandoned_from_another_thread() {
     );
     // Cancelled before it starts: the session is refused.
     let client = dial(url.clone(), pin(&id));
-    let pending = listener.next(Some(WAIT)).unwrap();
+    let pending = listener.next(Some(WAIT)).unwrap().unwrap();
     assert!(pending.canceller().cancel());
     assert_eq!(pending.handshake().map(|_| ()), Err(Failure::Cancelled));
     assert_eq!(client.join().unwrap().unwrap_err(), Failure::Permission);
     // Once it finished, a cancel changes nothing.
     let client = dial(url, pin(&id));
-    let pending = listener.next(Some(WAIT)).unwrap();
+    let pending = listener.next(Some(WAIT)).unwrap().unwrap();
     let cancel = pending.canceller();
     let channel = pending.handshake().unwrap();
     assert!(!cancel.cancel());

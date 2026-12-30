@@ -36,7 +36,7 @@ fn a_signal_while_the_server_is_slow_to_answer_does_not_lose_the_path() {
             .unwrap();
     let url = Url::parse(&format!("ws://{}/channel", listener.local_addr().unwrap())).unwrap();
     let server = thread::spawn(move || {
-        let pending = listener.next(Some(WAIT)).unwrap();
+        let pending = listener.next(Some(WAIT)).unwrap().unwrap();
         // The dialer is by now blocked reading the answer.
         thread::sleep(Duration::from_millis(600));
         pending.handshake().unwrap()

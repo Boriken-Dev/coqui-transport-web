@@ -3,12 +3,14 @@
 use alloc::collections::VecDeque;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::fmt;
 use core::time::Duration;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::thread;
 use std::time::Instant;
 
 use crate::frame::DEFAULT_MAX_MESSAGE;
-use coqui_transport::Failure;
+use coqui_transport::{Failure, ListenFault};
 
 /// The bounds a peer cannot exceed. Every value has a finite default.
 ///
@@ -279,6 +281,69 @@ const fn at_least_one(messages: usize) -> usize {
     if messages == 0 { 1 } else { messages }
 }
 
+/// Why a listener's `next` gave no connection.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ListenError {
+    /// Whose failure it is, which says what a host does: go on, wait and go on, or end.
+    pub fault: ListenFault,
+    /// What failed.
+    pub failure: Failure,
+}
+
+impl ListenError {
+    /// A source the listener's admission refused.
+    pub(crate) const REFUSED: Self = Self {
+        fault: ListenFault::Connection,
+        failure: Failure::Permission,
+    };
+}
+
+impl fmt::Display for ListenError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let whose = match self.fault {
+            ListenFault::Connection => "a connection was not taken",
+            ListenFault::Resources => "no descriptor or memory for another connection",
+            ListenFault::Listener => "the listener ended",
+        };
+        write!(f, "{whose}: {}", self.failure)
+    }
+}
+
+impl core::error::Error for ListenError {}
+
+impl From<ListenError> for Failure {
+    fn from(error: ListenError) -> Self {
+        error.failure
+    }
+}
+
+/// How long an `accept` that found no descriptor or memory waits before it says so: the connection stays queued, so a caller
+/// that asks again at once would otherwise spin.
+const RESOURCES_PAUSE: Duration = Duration::from_millis(100);
+
+/// What a listener's `accept` waits for: the next connection of `next`, within `timeout`. A refused source is not its answer,
+/// and no other failure is waited past.
+pub(crate) fn first_pending<P>(
+    timeout: Option<Duration>,
+    mut next: impl FnMut(Option<Duration>) -> Result<Option<P>, ListenError>,
+) -> Result<P, Failure> {
+    let deadline = timeout.map(|limit| Instant::now() + limit);
+    let left = || deadline.map(|deadline| deadline.saturating_duration_since(Instant::now()));
+    loop {
+        match next(left()) {
+            Ok(Some(pending)) => return Ok(pending),
+            Ok(None) => return Err(Failure::Timeout),
+            Err(ListenError::REFUSED) => {}
+            Err(error) => {
+                if error.fault == ListenFault::Resources {
+                    thread::sleep(left().map_or(RESOURCES_PAUSE, |left| left.min(RESOURCES_PAUSE)));
+                }
+                return Err(error.failure);
+            }
+        }
+    }
+}
+
 /// Why a local address could not be bound: taken or not allowed, or not this host's to bind.
 pub(crate) fn bind_failure(error: &std::io::Error) -> Failure {
     match error.kind() {
@@ -475,7 +540,49 @@ impl Drop for Inbox {
 
 #[cfg(test)]
 mod tests {
-    use super::Reading;
+    use super::{Failure, ListenError, ListenFault, RESOURCES_PAUSE, Reading, first_pending};
+    use alloc::vec;
+    use alloc::vec::Vec;
+    use core::time::Duration;
+    use std::time::Instant;
+
+    /// Runs `first_pending` over `answers`, and says what it answered and how many it left.
+    fn waited(mut answers: Vec<Result<Option<u8>, ListenError>>) -> (Result<u8, Failure>, usize) {
+        answers.reverse();
+        let answer = first_pending(Some(Duration::from_secs(5)), |_| {
+            answers.pop().expect("no more was to be asked")
+        });
+        (answer, answers.len())
+    }
+
+    #[test]
+    fn accept_passes_over_a_refused_source_and_over_nothing_else() {
+        let fault = |fault| ListenError {
+            fault,
+            failure: Failure::PathLost,
+        };
+        assert_eq!(
+            waited(vec![Err(ListenError::REFUSED), Ok(Some(1))]),
+            (Ok(1), 0)
+        );
+        assert_eq!(
+            waited(vec![Ok(None), Ok(Some(1))]),
+            (Err(Failure::Timeout), 1)
+        );
+        for whose in [ListenFault::Connection, ListenFault::Listener] {
+            assert_eq!(
+                waited(vec![Err(fault(whose)), Ok(Some(1))]),
+                (Err(Failure::PathLost), 1),
+                "{whose:?}"
+            );
+        }
+        let begun = Instant::now();
+        assert_eq!(
+            waited(vec![Err(fault(ListenFault::Resources)), Ok(Some(1))]),
+            (Err(Failure::PathLost), 1)
+        );
+        assert!(begun.elapsed() >= RESOURCES_PAUSE);
+    }
 
     #[test]
     fn a_staged_bound_starts_at_its_position_counted_from_what_the_reader_took() {
