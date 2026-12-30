@@ -32,7 +32,7 @@ webrtc = ["websocket", "webtransport", "dep:str0m"]
 coqui-builder = { git = "https://github.com/Boriken-Dev/coqui-builder", rev = "c51fa9448ba0ea33826528b3fdd27d0a22512c63", features = ["derive"] }
 # The channel, datagram and failure contracts every transport shares, and the length-prefix codec a WebTransport
 # stream is framed with. The family has no releases for now: its crates depend on each other by git revision.
-coqui-transport = { git = "https://github.com/Boriken-Dev/coqui-transport", rev = "c8b3829786393f89f34b892d223a394d9af1e7d1", default-features = false }
+coqui-transport = { git = "https://github.com/Boriken-Dev/coqui-transport", rev = "294c3784e8f802c70fc050b250d6da5024b13b16", default-features = false }
 # Endpoints are validated URLs; validation backs a trust decision, so it is not hand-written.
 url = "2.5"
 
