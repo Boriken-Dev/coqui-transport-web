@@ -354,14 +354,14 @@ impl ListenerBuilder {                        // derived; no Clone
     pub fn webrtc(self, port: impl Into<webrtc::Port>) -> Self     // feature webrtc; a &Port converts; a port whose settings are not enabled is the same as none
     pub fn limits(self, limits: impl Into<Limits>) -> Self
     pub fn frames(self, frames: impl Into<Frames>) -> Self
-    pub fn origins(self, origins: impl Into<Vec<String>>) -> Self   // replaces the list set before
+    pub fn origins(self, origins: impl Into<Option<Vec<String>>>) -> Self   // the list, replacing the one before; None, the default: any origin
     pub fn plain_beyond_loopback(self, allow: bool) -> Self         // plain WebSocket beyond loopback, such as 0.0.0.0: reported
     pub fn fill(self, settings: Partial<ListenerSettings>) -> Self
     pub fn fill_from(self, source: &mut impl Source) -> Result<Self, FillError>
     pub fn build(self) -> Result<Listener, BuildError<Failure>>     // Missing(address, tls), or Failed(Failure::Permission | why it could not bind)
     pub fn parts(self) -> Result<ListenerParts, Missing>
 }
-#[non_exhaustive] pub struct ListenerSettings { pub frames: Frames, pub limits: Limits, pub origins: Vec<String>, pub plain_beyond_loopback: bool }  // coqui_builder::Describe; trait ListenerSettingsSetters
+#[non_exhaustive] pub struct ListenerSettings { pub frames: Frames, pub limits: Limits, pub origins: Option<Vec<String>>, pub plain_beyond_loopback: bool }  // coqui_builder::Describe; trait ListenerSettingsSetters
 pub fn Listener::plain_beyond_loopback(&self) -> bool
 pub fn Listener::non_defaults(&self) -> Vec<NonDefault>
 pub fn Listener::local_addr(&self) -> Result<SocketAddr, Failure>
@@ -410,6 +410,11 @@ received. `Debug` and `Display` show the refusal's status alone. It blocks, as e
 `Failure::from(error)` gives `Permission` for a refusal and the original failure otherwise. The `Dialer` trait, `Connector` and
 `connect` still return `Failure`. A browser exposes neither the HTTP status nor the body to the page.
 
+`origins`, of both drivers' `ListenerSettings`, is the browser origins that may connect. `None`, the default and what a configuration
+that leaves the key out gives, allows any. A list allows the origins in it, compared as whole strings, and a request with no `Origin`
+header, as one from outside a browser has none; an empty list so refuses every request that names an origin. A refused one is answered
+403, and `handshake` and `accept` fail.
+
 ## WebTransport (`coqui_transport_web::webtransport`, feature `webtransport`)
 
 The WebTransport dependency discards the HTTP status of a refused session. The dialer reports `Failure::Unsupported`.
@@ -442,14 +447,14 @@ impl ListenerBuilder {                                  // derived; no Clone
     pub fn tls(self, tls: impl Into<ServerTls>) -> Self          // required input
     pub fn admission(self, admit: impl Into<Admission>) -> Self  // any Fn(SocketAddr) -> bool + Send + Sync + 'static
     pub fn limits(self, limits: impl Into<Limits>) -> Self
-    pub fn origins(self, origins: impl Into<Vec<String>>) -> Self      // replaces the list set before
+    pub fn origins(self, origins: impl Into<Option<Vec<String>>>) -> Self   // the list, replacing the one before; None, the default: any origin
     pub fn mtu(self, mtu: impl Into<Mtu>) -> Self
     pub fn fill(self, settings: Partial<ListenerSettings>) -> Self
     pub fn fill_from(self, source: &mut impl Source) -> Result<Self, FillError>
     pub fn build(self) -> Result<Listener, BuildError<Failure>>
     pub fn parts(self) -> Result<ListenerParts, Missing>
 }
-#[non_exhaustive] pub struct ListenerSettings { pub limits: Limits, pub origins: Vec<String>, pub mtu: Mtu }  // coqui_builder::Describe; trait ListenerSettingsSetters
+#[non_exhaustive] pub struct ListenerSettings { pub limits: Limits, pub origins: Option<Vec<String>>, pub mtu: Mtu }  // coqui_builder::Describe; trait ListenerSettingsSetters
 pub fn Listener::settings(&self) -> ListenerSettings
 pub fn Listener::non_defaults(&self) -> Vec<NonDefault>
 pub const fn Listener::local_addr(&self) -> SocketAddr
@@ -519,8 +524,17 @@ A WebSocket whose dialer sets `webrtc` asks for `coqui-web-ladder.1` and `coqui-
   message from its first, give the listener `Limits { pending: 1, .. }` and call `set_pending` with a larger value on each channel once
   its peer is proved. Besides those messages, a channel holds only bytes below them, none of which `max_message` multiplies: what
   its last read brought in beyond the message (under tungstenite's 128 KiB read buffer on a WebSocket, under 16 KiB on WebTransport),
-  what TLS has decrypted, and the transport's own window: the system's TCP receive buffer, or QUIC's stream window (quinn's default,
-  1,250,000 bytes).
+  what TLS has decrypted, and the transport's own window: the system's TCP receive buffer, or QUIC's connection window (1,500,000
+  bytes over all streams, below).
+- A WebTransport session's streams together hold at most 1,500,000 bytes the peer sent and nobody has read, on a listener and on a
+  dialer: QUIC's connection window. The channel's stream has a window of 1,250,000 of them (quinn's default, 100 Mbit/s over 100 ms).
+  Datagrams not yet read are held up to 256 KiB, the oldest going first. None of these is a setting.
+- A session has one stream for its channel, and the peer's others are bounded. A client may have two bidirectional streams open, its
+  CONNECT request and the channel's, so a further one a page asks for stays unopened (`createBidirectionalStream()` does not resolve)
+  while the channel lives; a server may open none towards a dialer. Either end may have eight unidirectional streams open, of which
+  HTTP/3 uses up to three. One opened in the session is refused with STOP_SENDING and what arrived on it is discarded, so its writer
+  meets an error and the channel goes on; it counts until its opener ends it. A peer whose streams stop before they say what they are
+  keeps their part of the window, and can hold up its own channel.
 - A data channel's `max_size` is at most 1100 bytes, and less for a smaller `path_mtu`: a fragmented unreliable message is lost when any fragment is. The peer's own limit is not read.
 - An empty datagram sent from Rust on a data channel is refused with `Failure::Protocol`: `str0m` writes nothing for one. One arriving from a browser is delivered.
 - A datagram sent from a data channel's end before the other end has switched still arrives: each end listens on both paths.

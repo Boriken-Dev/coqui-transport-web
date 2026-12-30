@@ -30,6 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **Breaking:** `origins` of both listeners' settings is `Option<Vec<String>>`, and the builders' `origins` takes `impl Into<Option<Vec<String>>>` (a `Vec`, or `None`; an array no longer converts). `None`, the default, allows any origin. A list allows the origins in it and requests that name none, so an empty list refuses every request that names an origin, where it allowed all before: a host that passed an empty list to allow all now leaves `origins` out.
+- A WebTransport session holds at most 1,500,000 bytes its peer sent on streams and nobody has read, over all its streams, and 256 KiB of datagrams; it was 1,250,000 bytes for each of up to 200 streams, and as much of datagrams. Listeners and dialers alike. The channel's own stream keeps its window of 1,250,000. A listener holds 64 KiB of packets of a connection whose handshake has not started rather than 10 MiB.
+- A WebTransport peer has fewer streams beside the channel's: a client no further bidirectional one, a server none, and either end eight unidirectional ones, HTTP/3's own included. A unidirectional stream opened in the session is refused with STOP_SENDING rather than left unread.
 - rustls 0.23.48 is accepted; 0.23.49 is not, whose servers cost an older client's first connection one more round trip.
 - A `webtransport::Dialer` with no `local_addr` reaches a server on this machine from a loopback socket, not one open to every interface, so a firewall has nothing to ask about.
 - `coqui-transport` and `coqui-builder` are at revisions c8b3829 and c51fa94; `allow_plain_websocket`, `require_same_host` and `fallback_with_pins` are described as the options they are, with their defaults (off, on, off).
@@ -38,7 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - The WebSocket listener's `address` is an input of its builder, not a key of `ListenerSettings`; `tls`, `binding`, `trust`, `admission`, the data-channel `webrtc` port and the dialer's `tls` and `headers` are inputs too.
 - `build()` answers `Result<X, BuildError<Failure>>` for the WebSocket and WebTransport listeners and the WebTransport dialer (`Missing(..)` for an input not given, `Failed(failure)` for what it answered before), and `Result<Dialer, Missing>` for the WebSocket dialer.
 - `NonDefault` is `coqui_builder::NonDefault`: `value` and `default` are `Shown`, printed `Type(text)` (`bool(true)`, `Duration(30s)`, `unset`), and `NonDefault::new` takes `Shown`s.
-- `websocket::DialerBuilder::webrtc(settings)` sets the `webrtc` key only; `build()` still asks for datagrams when it is set. `ListenerBuilder::origins` takes `impl Into<Vec<String>>`, and a listener builder's `webrtc` takes `impl Into<Port>` (`&Port` converts).
+- `websocket::DialerBuilder::webrtc(settings)` sets the `webrtc` key only; `build()` still asks for datagrams when it is set. A listener builder's `webrtc` takes `impl Into<Port>` (`&Port` converts).
 - Setters are no longer `const`.
 
 - `NonDefault` is `coqui_transport::NonDefault` (`setting` is a `String`, and the order is setting, value, default), and a `Capabilities` is set by `carrier`, `limits` and `datagrams`.
