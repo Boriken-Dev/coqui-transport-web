@@ -36,6 +36,7 @@ use crate::fallback::Kind;
 use crate::frame::{self, Decoder};
 use crate::pump::{
     Abandon, Admission, Cancel, Feed, Inbox, Limits, Reading, Refused, bind_failure, inbox,
+    origin_allowed,
 };
 #[cfg(feature = "webrtc")]
 use crate::webrtc::Port;
@@ -1115,7 +1116,7 @@ pub struct Listener {
     address: SocketAddr,
     limits: Limits,
     mtu: Mtu,
-    origins: Vec<alloc::string::String>,
+    origins: Option<Vec<alloc::string::String>>,
     admission: Option<Admission>,
     runtime: Arc<Runtime>,
     #[cfg(feature = "webrtc")]
@@ -1184,10 +1185,10 @@ pub struct ListenerSettings {
     /// The bounds of channels this listener accepts.
     #[map(default = ListenerSettings::default().limits)]
     pub limits: Limits,
-    /// Refuses a browser whose `Origin` is not listed. A request with no `Origin` is not a browser and is unaffected. An empty
-    /// list checks nothing; identity still has to be proven afterwards.
-    #[map(default = ListenerSettings::default().origins)]
-    pub origins: Vec<alloc::string::String>,
+    /// The origins whose pages may connect. `None`, the default, allows any; a list allows the origins in it and a request that
+    /// names none, as one from outside a browser does, so an empty list refuses every request that names an origin. Identity
+    /// still has to be proven afterwards.
+    pub origins: Option<Vec<alloc::string::String>>,
     /// The UDP payload sizes this listener's connections use and whether they search for a larger one. See [`Mtu`].
     #[map(default = ListenerSettings::default().mtu)]
     pub mtu: Mtu,
@@ -1298,7 +1299,7 @@ impl Listener {
             address,
             limits: Limits::default(),
             mtu: Mtu::default(),
-            origins: Vec::new(),
+            origins: None,
             admission: None,
             runtime,
             #[cfg(feature = "webrtc")]
@@ -1340,7 +1341,7 @@ impl Listener {
             address: port.local_addr(),
             limits: Limits::default(),
             mtu: Mtu::default(),
-            origins: Vec::new(),
+            origins: None,
             admission: None,
             runtime,
             port: Some(port.clone()),
@@ -1454,7 +1455,7 @@ pub struct Pending {
     cancel: Arc<Abandon>,
     stop: Arc<Notify>,
     limits: Limits,
-    origins: Vec<alloc::string::String>,
+    origins: Option<Vec<alloc::string::String>>,
     runtime: Arc<Runtime>,
     #[cfg(feature = "webrtc")]
     port: Option<Port>,
@@ -1546,8 +1547,7 @@ impl Pending {
                 () = &mut stopped => return Err(Failure::Cancelled),
             };
             if let Some(origin) = request.origin()
-                && !origins.is_empty()
-                && !origins.iter().any(|allowed| allowed == origin)
+                && !origin_allowed(origins.as_deref(), origin)
             {
                 request.forbidden().await;
                 return Err(Failure::Permission);

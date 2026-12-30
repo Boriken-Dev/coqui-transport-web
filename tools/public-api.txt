@@ -48,7 +48,7 @@ pub fn coqui_transport_web::prelude::WebSocketDialerSettingsSetters::webrtc(self
 pub trait coqui_transport_web::prelude::WebSocketListenerSettingsSetters: coqui_builder::builder::Holds<coqui_transport_web::websocket::ListenerSettings> + core::marker::Sized
 pub fn coqui_transport_web::prelude::WebSocketListenerSettingsSetters::frames(self, impl core::convert::Into<coqui_transport_web::websocket::Frames>) -> Self
 pub fn coqui_transport_web::prelude::WebSocketListenerSettingsSetters::limits(self, impl core::convert::Into<coqui_transport_web::Limits>) -> Self
-pub fn coqui_transport_web::prelude::WebSocketListenerSettingsSetters::origins(self, impl core::convert::Into<alloc::vec::Vec<alloc::string::String>>) -> Self
+pub fn coqui_transport_web::prelude::WebSocketListenerSettingsSetters::origins(self, impl core::convert::Into<core::option::Option<alloc::vec::Vec<alloc::string::String>>>) -> Self
 pub fn coqui_transport_web::prelude::WebSocketListenerSettingsSetters::plain_beyond_loopback(self, bool) -> Self
 pub trait coqui_transport_web::prelude::WebTransportDialerSettingsSetters: coqui_builder::builder::Holds<coqui_transport_web::webtransport::DialerSettings> + core::marker::Sized
 pub fn coqui_transport_web::prelude::WebTransportDialerSettingsSetters::limits(self, impl core::convert::Into<coqui_transport_web::Limits>) -> Self
@@ -57,7 +57,7 @@ pub fn coqui_transport_web::prelude::WebTransportDialerSettingsSetters::mtu(self
 pub trait coqui_transport_web::prelude::WebTransportListenerSettingsSetters: coqui_builder::builder::Holds<coqui_transport_web::webtransport::ListenerSettings> + core::marker::Sized
 pub fn coqui_transport_web::prelude::WebTransportListenerSettingsSetters::limits(self, impl core::convert::Into<coqui_transport_web::Limits>) -> Self
 pub fn coqui_transport_web::prelude::WebTransportListenerSettingsSetters::mtu(self, impl core::convert::Into<coqui_transport_web::webtransport::Mtu>) -> Self
-pub fn coqui_transport_web::prelude::WebTransportListenerSettingsSetters::origins(self, impl core::convert::Into<alloc::vec::Vec<alloc::string::String>>) -> Self
+pub fn coqui_transport_web::prelude::WebTransportListenerSettingsSetters::origins(self, impl core::convert::Into<core::option::Option<alloc::vec::Vec<alloc::string::String>>>) -> Self
 pub trait coqui_transport_web::prelude::WebrtcSettingsSetters: coqui_builder::builder::Holds<coqui_transport_web::webrtc::Settings> + core::marker::Sized
 pub fn coqui_transport_web::prelude::WebrtcSettingsSetters::any_candidate(self, bool) -> Self
 pub fn coqui_transport_web::prelude::WebrtcSettingsSetters::attempt(self, impl core::convert::Into<core::time::Duration>) -> Self
@@ -246,7 +246,7 @@ pub fn coqui_transport_web::websocket::ListenerParts::fmt(&self, &mut core::fmt:
 #[non_exhaustive] pub struct coqui_transport_web::websocket::ListenerSettings
 pub coqui_transport_web::websocket::ListenerSettings::frames: coqui_transport_web::websocket::Frames
 pub coqui_transport_web::websocket::ListenerSettings::limits: coqui_transport_web::Limits
-pub coqui_transport_web::websocket::ListenerSettings::origins: alloc::vec::Vec<alloc::string::String>
+pub coqui_transport_web::websocket::ListenerSettings::origins: core::option::Option<alloc::vec::Vec<alloc::string::String>>
 pub coqui_transport_web::websocket::ListenerSettings::plain_beyond_loopback: bool
 pub struct coqui_transport_web::websocket::Pending
 impl coqui_transport_web::websocket::Pending
@@ -278,7 +278,7 @@ pub fn coqui_transport_web::websocket::DialerSettingsSetters::webrtc(self, impl 
 pub trait coqui_transport_web::websocket::ListenerSettingsSetters: coqui_builder::builder::Holds<coqui_transport_web::websocket::ListenerSettings> + core::marker::Sized
 pub fn coqui_transport_web::websocket::ListenerSettingsSetters::frames(self, impl core::convert::Into<coqui_transport_web::websocket::Frames>) -> Self
 pub fn coqui_transport_web::websocket::ListenerSettingsSetters::limits(self, impl core::convert::Into<coqui_transport_web::Limits>) -> Self
-pub fn coqui_transport_web::websocket::ListenerSettingsSetters::origins(self, impl core::convert::Into<alloc::vec::Vec<alloc::string::String>>) -> Self
+pub fn coqui_transport_web::websocket::ListenerSettingsSetters::origins(self, impl core::convert::Into<core::option::Option<alloc::vec::Vec<alloc::string::String>>>) -> Self
 pub fn coqui_transport_web::websocket::ListenerSettingsSetters::plain_beyond_loopback(self, bool) -> Self
 pub mod coqui_transport_web::webtransport
 #[non_exhaustive] pub enum coqui_transport_web::webtransport::Binding
@@ -402,7 +402,7 @@ pub fn coqui_transport_web::webtransport::ListenerParts::fmt(&self, &mut core::f
 #[non_exhaustive] pub struct coqui_transport_web::webtransport::ListenerSettings
 pub coqui_transport_web::webtransport::ListenerSettings::limits: coqui_transport_web::Limits
 pub coqui_transport_web::webtransport::ListenerSettings::mtu: coqui_transport_web::webtransport::Mtu
-pub coqui_transport_web::webtransport::ListenerSettings::origins: alloc::vec::Vec<alloc::string::String>
+pub coqui_transport_web::webtransport::ListenerSettings::origins: core::option::Option<alloc::vec::Vec<alloc::string::String>>
 #[non_exhaustive] pub struct coqui_transport_web::webtransport::Mtu
 pub coqui_transport_web::webtransport::Mtu::discovery: bool
 pub coqui_transport_web::webtransport::Mtu::initial: u16
@@ -435,7 +435,7 @@ pub fn coqui_transport_web::webtransport::DialerSettingsSetters::mtu(self, impl 
 pub trait coqui_transport_web::webtransport::ListenerSettingsSetters: coqui_builder::builder::Holds<coqui_transport_web::webtransport::ListenerSettings> + core::marker::Sized
 pub fn coqui_transport_web::webtransport::ListenerSettingsSetters::limits(self, impl core::convert::Into<coqui_transport_web::Limits>) -> Self
 pub fn coqui_transport_web::webtransport::ListenerSettingsSetters::mtu(self, impl core::convert::Into<coqui_transport_web::webtransport::Mtu>) -> Self
-pub fn coqui_transport_web::webtransport::ListenerSettingsSetters::origins(self, impl core::convert::Into<alloc::vec::Vec<alloc::string::String>>) -> Self
+pub fn coqui_transport_web::webtransport::ListenerSettingsSetters::origins(self, impl core::convert::Into<core::option::Option<alloc::vec::Vec<alloc::string::String>>>) -> Self
 pub trait coqui_transport_web::webtransport::MtuSetters: coqui_builder::builder::Holds<coqui_transport_web::webtransport::Mtu> + core::marker::Sized
 pub fn coqui_transport_web::webtransport::MtuSetters::discovery(self, bool) -> Self
 pub fn coqui_transport_web::webtransport::MtuSetters::initial(self, u16) -> Self

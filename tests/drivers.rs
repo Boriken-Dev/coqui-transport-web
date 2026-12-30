@@ -253,7 +253,7 @@ fn invalid_text_is_refused_before_it_reaches_the_wire() {
 fn a_listed_origin_is_required_when_origins_are_set() {
     use tungstenite::client::IntoClientRequest;
     let listener = websocket::Listener::builder(loopback(), websocket::ServerTls::Plain)
-        .origins(["https://allowed.example".to_owned()])
+        .origins(vec!["https://allowed.example".to_owned()])
         .build()
         .unwrap();
     let address = listener.local_addr().unwrap();

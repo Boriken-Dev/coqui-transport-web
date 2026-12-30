@@ -69,6 +69,11 @@ impl Default for Limits {
     }
 }
 
+/// Whether a listener whose setting is `origins` takes a request that names `origin`.
+pub(crate) fn origin_allowed(origins: Option<&[alloc::string::String]>, origin: &str) -> bool {
+    origins.is_none_or(|allowed| allowed.iter().any(|allowed| allowed == origin))
+}
+
 /// Abandons one pending handshake from another thread, from [`websocket::Pending::canceller`](crate::websocket::Pending::canceller)
 /// or [`webtransport::Pending::canceller`](crate::webtransport::Pending::canceller). Cloning it gives another handle on the same one.
 #[derive(Clone)]

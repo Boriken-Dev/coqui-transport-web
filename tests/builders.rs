@@ -146,13 +146,13 @@ fn a_listener_without_its_address_or_tls_names_what_is_missing() {
 fn every_listener_setter_reaches_the_settings() {
     let listener = websocket::Listener::builder(loopback(), websocket::ServerTls::Plain)
         .frames(websocket::Frames::Binary)
-        .origins(["https://app.example".to_owned()])
+        .origins(vec!["https://app.example".to_owned()])
         .admission(|_| true)
         .build()
         .unwrap();
     let settings = listener.settings();
     assert_eq!(settings.frames, websocket::Frames::Binary);
-    assert_eq!(settings.origins, ["https://app.example"]);
+    assert_eq!(settings.origins.unwrap(), ["https://app.example"]);
     let names: Vec<String> = listener
         .non_defaults()
         .into_iter()
@@ -208,7 +208,10 @@ fn limits_and_signalling_are_values_a_file_fills() {
     .unwrap()
     .build()
     .unwrap();
-    assert_eq!(listener.origins, ["https://a.example", "https://b.example"]);
+    assert_eq!(
+        listener.origins.unwrap(),
+        ["https://a.example", "https://b.example"]
+    );
 }
 
 #[test]
@@ -228,7 +231,7 @@ fn webtransport_settings_are_read_and_the_builders_report_them() {
     .unwrap()
     .build()
     .unwrap();
-    assert_eq!(settings.origins, ["https://a.example"]);
+    assert_eq!(settings.origins.as_deref().unwrap(), ["https://a.example"]);
     assert_eq!(settings.limits.pending, 3);
     let dialer =
         toml::from_str::<Partial<webtransport::DialerSettings>>("local_addr = \"127.0.0.1:0\"")

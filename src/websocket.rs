@@ -35,7 +35,9 @@ use coqui_transport::{Capabilities, Carrier, Datagrams, Delivery};
 
 use crate::fallback::Kind;
 use crate::frame::{self, WS_DATAGRAMS_PROTOCOL, WsPart};
-use crate::pump::{Abandon, Admission, Cancel, Feed, Inbox, Limits, Reading, bind_failure, inbox};
+use crate::pump::{
+    Abandon, Admission, Cancel, Feed, Inbox, Limits, Reading, bind_failure, inbox, origin_allowed,
+};
 #[cfg(feature = "webrtc")]
 use crate::webrtc::{Climb, Plan, Port, Settings};
 use coqui_builder::{Builder, Describe, NonDefault};
@@ -2058,7 +2060,7 @@ pub struct Listener {
     tls: Option<Arc<ServerConfig>>,
     limits: Limits,
     frames: Frames,
-    origins: Vec<alloc::string::String>,
+    origins: Option<Vec<alloc::string::String>>,
     settings: ListenerSettings,
     admission: Option<Admission>,
     #[cfg(feature = "webrtc")]
@@ -2132,10 +2134,10 @@ pub struct ListenerSettings {
     /// The bounds of channels this listener accepts.
     #[map(default = ListenerSettings::default().limits)]
     pub limits: Limits,
-    /// Refuses a browser whose `Origin` is not listed. A request with no `Origin` is not a browser and is unaffected. An empty
-    /// list checks nothing; identity still has to be proven afterwards.
-    #[map(default = ListenerSettings::default().origins)]
-    pub origins: Vec<alloc::string::String>,
+    /// The origins whose pages may connect. `None`, the default, allows any; a list allows the origins in it and a request that
+    /// names none, as one from outside a browser does, so an empty list refuses every request that names an origin. Identity
+    /// still has to be proven afterwards.
+    pub origins: Option<Vec<alloc::string::String>>,
     /// Serves plain WebSocket beyond loopback, such as on `0.0.0.0` for a trusted network: unencrypted and unauthenticated, so
     /// anyone on the path reads and changes it. Off by default, and it changes nothing with TLS.
     #[map(default = ListenerSettings::default().plain_beyond_loopback)]
@@ -2309,7 +2311,7 @@ pub struct Pending {
     tls: Option<Arc<ServerConfig>>,
     limits: Limits,
     frames: Frames,
-    origins: Vec<alloc::string::String>,
+    origins: Option<Vec<alloc::string::String>>,
     #[cfg(feature = "webrtc")]
     webrtc: Option<Port>,
 }
@@ -2451,13 +2453,12 @@ impl Pending {
                         HeaderValue::from_static(WS_DATAGRAMS_PROTOCOL),
                     );
                 }
-                let origin = request.headers().get("origin").map(HeaderValue::to_str);
-                let allowed = origins.is_empty()
-                    || match origin {
-                        None => true,
-                        Some(Ok(origin)) => origins.iter().any(|allowed| allowed == origin),
-                        Some(Err(_)) => false,
-                    };
+                let allowed = match request.headers().get("origin").map(HeaderValue::to_str) {
+                    None => true,
+                    Some(Ok(origin)) => origin_allowed(origins.as_deref(), origin),
+                    // No list holds an origin that is not text.
+                    Some(Err(_)) => origins.is_none(),
+                };
                 if allowed {
                     Ok(response)
                 } else {
